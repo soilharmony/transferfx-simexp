@@ -14,14 +14,14 @@ data {
   int<lower=0> N;     // number of observations
   array[N] real<lower=0> x_obs_c; 
   array[N] real<lower=0> y_obs_c; 
-  // censoring indicators: -1 = left-censored, 0 = uncensored
-  array[N] int<lower=-1, upper=0> x_obs_ci; 
-  array[N] int<lower=-1, upper=0> y_obs_ci;
+  // censoring indicators: 1 = left-censored, 0 = uncensored
+  array[N] int<lower=0, upper=1> x_obs_ci; 
+  array[N] int<lower=0, upper=1> y_obs_ci;
   
   // new observations in the validation data
   int<lower=0> N_val;
   array[N_val] real<lower=0> x_obs_c_val; 
-  array[N_val] int<lower=-1, upper=0> x_obs_ci_val; 
+  array[N_val] int<lower=0, upper=1> x_obs_ci_val; 
 }
 
 transformed data {
@@ -63,7 +63,7 @@ model {
     if (x_obs_ci[i] == 0) {
       // observed predictor: PDF
       x_obs_c[i] ~ gamma(shape_x, rate_x);
-    } else if (x_obs_ci[i] == -1) {
+    } else if (x_obs_ci[i] == 1) {
       // left-censored predictor: integrate out with CDF
       target += gamma_lcdf(x_obs_c[i] | shape_x, rate_x);
     }
@@ -75,7 +75,7 @@ model {
     if (y_obs_ci[i] == 0) {
       // observed outcome: PDF
       y_obs_c[i] ~ gamma(shape, shape ./ mu[i]);
-    } else if (y_obs_ci[i] == -1) {
+    } else if (y_obs_ci[i] == 1) {
       // left-censored outcome: integrate out with CDF
       target += gamma_lcdf(y_obs_c[i] | shape, shape ./ mu[i]);
     }
