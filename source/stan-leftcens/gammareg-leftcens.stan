@@ -2,8 +2,6 @@
 // STAN model for TF on left-censored gamma-distributed soil descriptors
 
 data {
-  int<lower=0> N;     // number of observations
-  
   // unused parameters:
   //real<lower=0> lodx; // LoD (predictor variable)
   //real<lower=0> lody; // LoD (outcome variable)
@@ -13,6 +11,7 @@ data {
   //int<lower=0, upper=N> Ncenx; 
   
   // observed variables (= LoD for censored observations)
+  int<lower=0> N;     // number of observations
   array[N] real<lower=0> x_obs_c; 
   array[N] real<lower=0> y_obs_c; 
   // censoring indicators: -1 = left-censored, 0 = uncensored
@@ -64,7 +63,7 @@ model {
     if (x_obs_ci[i] == 0) {
       // observed predictor: PDF
       x_obs_c[i] ~ gamma(shape_x, rate_x);
-    } else if (x_obs_ci[i] == 1) {
+    } else if (x_obs_ci[i] == -1) {
       // left-censored predictor: integrate out with CDF
       target += gamma_lcdf(x_obs_c[i] | shape_x, rate_x);
     }
@@ -76,7 +75,7 @@ model {
     if (y_obs_ci[i] == 0) {
       // observed outcome: PDF
       y_obs_c[i] ~ gamma(shape, shape ./ mu[i]);
-    } else if (y_obs_ci[i] == 1) {
+    } else if (y_obs_ci[i] == -1) {
       // left-censored outcome: integrate out with CDF
       target += gamma_lcdf(y_obs_c[i] | shape, shape ./ mu[i]);
     }
