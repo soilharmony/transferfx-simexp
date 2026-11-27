@@ -1,0 +1,119 @@
+// gammareg-knowncvmex-leftcens.stan
+// STAN model for TF on left-censored gamma-distributed soil descriptors with 
+// known coefficient of variation of the measurement error
+// with help from Gemini
+
+data {
+  // observed variables (= LoD for censored observations)
+  int<lower=0> N;     // number of observations
+  array[N] real<lower=0> x_obs_c; 
+  array[N] real<lower=0> y_obs_c; 
+  // censoring indicators: 1 = left-censored, 0 = uncensored
+  array[N] int<lower=0, upper=1> x_obs_ci; 
+  array[N] int<lower=0, upper=1> y_obs_ci;
+  
+  // new observations in the validation data
+  int<lower=0> N_val;
+  array[N_val] real<lower=0> x_obs_c_val; 
+  array[N_val] int<lower=0, upper=1> x_obs_ci_val;
+  
+  // known CV of measurement error in calibration & validation data
+  real<lower=0> cv_mex;
+  real<lower=0> cv_mex_val;
+}
+
+transformed data {
+  // gamma shape parameter of the measurement error
+  real<lower=0> shape_mex = inv_square(cv_mex);
+  real<lower=0> shape_mex_val = inv_square(cv_mex_val);
+}
+
+parameters {
+  // censored predictor with measurement error
+  real<lower=0> mu_x;
+  real<lower=0> cv_x;
+  
+  // gamma-GLM regression model
+  real<lower=0> shape;
+  real beta0;
+  real<lower=0> beta1;
+  
+  // latent variable vector for true, error-free x
+  vector<lower=0>[N] x_true;
+}
+
+transformed parameters {
+  // latent censored predictor x_true
+  real<lower=0> shape_x = inv_square(cv_x);
+  real<lower=0> rate_x  = shape_x / mu_x;
+}
+
+model {
+  // prior on latent predictor
+  // simulation DGM: mu_x = 1, cv_x = .5
+  mu_x ~ lognormal(0, 2);
+  cv_x ~ lognormal(0, 1);
+  
+  // prior on gamma-GLM parameters
+  beta0 ~ normal(0, 10);
+  beta1 ~ normal(1, .5);
+  shape ~ lognormal(0, 1);
+  
+  // latent predictor prior
+  x_true ~ gamma(shape_x, rate_x);
+  
+  // measurement error + left-censoring likelihood for x
+  for (i in 1:N) {
+    if (x_obs_ci[i] == 0) {
+      x_obs_c[i] ~ gamma(shape_mex, shape_mex / x_true[i]);
+    } else {
+      target += gamma_lcdf(x_obs_c[i] | shape_mex, shape_mex / x_true[i]);
+    }
+  }
+
+  // outcome model: gamma-GLM on x_true as predictor
+  vector[N] mu = exp(beta0 + beta1 * log(x_true));
+  for (i in 1:N) {
+    if (y_obs_ci[i] == 0) {
+      y_obs_c[i] ~ gamma(shape, shape / mu[i]);
+    } else {
+      target += gamma_lcdf(y_obs_c[i] | shape, shape / mu[i]);
+    }
+  }
+}
+
+generated quantities {
+  array[N_val] real<lower=0> mu_new;    // conditional mean for validation
+  array[N_val] real<lower=0> y_new_rep; // posterior predictive draw for y_val
+
+  // sampling importance resampling (SIR)
+  int M = 100; // number of importance particles per validation point
+
+  for (j in 1:N_val) {
+    vector[M] x_cand;
+    vector[M] log_w;
+
+    for (m in 1:M) {
+      // 1. Propose from population prior of true x
+      x_cand[m] = gamma_rng(shape_x, rate_x);
+
+      // 2. Weight by measurement + censoring likelihood
+      if (x_obs_ci_val[j] == 0) {
+        log_w[m] = gamma_lpdf(
+          x_obs_c_val[j] | shape_mex_val, shape_mex_val / x_cand[m]
+        );
+      } else {
+        log_w[m] = gamma_lcdf(
+          x_obs_c_val[j] | shape_mex_val, shape_mex_val / x_cand[m]
+        );
+      }
+    }
+
+    // 3. Resample one particle proportional to exp(log_w)
+    int idx = categorical_logit_rng(log_w);
+
+    // 4. Generate posterior predictive mean and replicate draw
+    mu_new[j]    = exp(beta0 + beta1 * log(x_cand[idx]));
+    y_new_rep[j] = gamma_rng(shape, shape / mu_new[j]);
+  }
+}
