@@ -9,7 +9,12 @@ library(quarto)
 library(crew)
 
 # Pre-compile the models sequentially
-cmdstanr::cmdstan_model(here("source/stan-leftcens/gammareg_leftcens.stan"))
+cmdstanr::cmdstan_model(
+  here("source/stan-leftcens/gammareg_leftcens.stan")
+)
+cmdstanr::cmdstan_model(
+  here("source/stan-leftcens/gammareg_knowncvmex_leftcens.stan")
+)
 
 tar_option_set(
   controller = crew_controller_local(workers = 5)
@@ -43,7 +48,8 @@ list(
     tar_stan_mcmc_rep_draws(
       name       = mcmc,
       stan_files = c(
-        here("source/stan-leftcens/gammareg_leftcens.stan")
+        here("source/stan-leftcens/gammareg_leftcens.stan"),
+        here("source/stan-leftcens/gammareg_knowncvmex_leftcens.stan")
       ),
       data = sim_data_leftcens(
         sample_size          = sample_size,
@@ -76,18 +82,25 @@ list(
       summarise_predictions(mcmc_gammareg_leftcens, mcmc_data),
       pattern = map(mcmc_gammareg_leftcens, mcmc_data)
     ),
+    tar_target(
+      preds_gammareg_knowncvmex_leftcens,
+      summarise_predictions(mcmc_gammareg_knowncvmex_leftcens, mcmc_data),
+      pattern = map(mcmc_gammareg_knowncvmex_leftcens, mcmc_data)
+    ),
     
     # evaluate predictions
     tar_target(
       predeval,
-      eval_preds_leftcens(preds_gammareg_leftcens)
+      eval_preds_leftcens(preds_gammareg_leftcens,
+                          preds_gammareg_knowncvmex_leftcens)
     ),
     
     # paired CRPS model comparison
-    # tar_target(
-    #   predcompare,
-    #   compare_models(preds_gammareg_leftcens)
-    # ),
+    tar_target(
+      predcompare,
+      compare_models(preds_gammareg_leftcens, 
+                     preds_gammareg_knowncvmex_leftcens)
+    ),
     
     # MCMC-diagnostics
     tar_target(mcmcdx_gammareg_leftcens,
@@ -105,11 +118,11 @@ list(
     mapped[["predeval"]],
     command = bind_rows(!!!.x, .id = "scenario") %>% tidy_scenario_leftcens()
   ),
-  # tar_combine(
-  #   predcompare_summary,
-  #   mapped[["predcompare"]],
-  #   command = bind_rows(!!!.x, .id = "scenario") %>% tidy_scenario_leftcens()
-  # ),
+  tar_combine(
+    predcompare_summary,
+    mapped[["predcompare"]],
+    command = bind_rows(!!!.x, .id = "scenario") %>% tidy_scenario_leftcens()
+  ),
   tar_combine(
     mcmcdx_summary,
     mapped[["mcmcdx"]],
