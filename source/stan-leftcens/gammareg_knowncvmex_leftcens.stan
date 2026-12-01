@@ -83,37 +83,49 @@ model {
 }
 
 generated quantities {
-  array[N_val] real<lower=0> mu_new;    // conditional mean for validation
-  array[N_val] real<lower=0> y_new_rep; // posterior predictive draw for y_val
+  array[N_val] real<lower=0> mu_new;  
+  array[N_val] real<lower=0> y_new_rep;
 
-  // sampling importance resampling (SIR)
-  int M = 100; // number of importance particles per validation point
-
-  for (j in 1:N_val) {
+  {
+    int M = 20;
     vector[M] x_cand;
     vector[M] log_w;
 
-    for (m in 1:M) {
-      // 1. Propose from population prior of true x
-      x_cand[m] = gamma_rng(shape_x, rate_x);
+    for (j in 1:N_val) {
+      int any_finite = 0;
 
-      // 2. Weight by measurement + censoring likelihood
-      if (x_obs_ci_val[j] == 0) {
-        log_w[m] = gamma_lpdf(
-          x_obs_c_val[j] | shape_mex_val, shape_mex_val / x_cand[m]
-        );
-      } else {
-        log_w[m] = gamma_lcdf(
-          x_obs_c_val[j] | shape_mex_val, shape_mex_val / x_cand[m]
-        );
+      for (m in 1:M) {
+        x_cand[m] = gamma_rng(shape_x, rate_x);
+        real lw;
+        if (x_obs_ci_val[j] == 0) {
+          lw = gamma_lpdf(
+            x_obs_c_val[j] | shape_mex_val, shape_mex_val / x_cand[m]
+          );
+        } else {
+          lw = gamma_lcdf(
+            x_obs_c_val[j] | shape_mex_val, shape_mex_val / x_cand[m]
+          );
+        }
+
+        if (is_inf(lw) || is_nan(lw)) {
+          log_w[m] = -1e10; // safe finite floor (effectively zero probability)
+        } else {
+          log_w[m] = lw;
+          any_finite = 1;
+        }
       }
+
+      real x_val_imp;
+      if (any_finite == 1) {
+        int idx = categorical_logit_rng(log_w);
+        x_val_imp = x_cand[idx];
+      } else {
+        // Fallback if all M prior draws underflowed during early warmup
+        x_val_imp = (x_obs_ci_val[j] == 0) ? x_obs_c_val[j] : 0.5 * x_obs_c_val[j];
+      }
+
+      mu_new[j]    = exp(beta0 + beta1 * log(x_val_imp));
+      y_new_rep[j] = gamma_rng(shape, shape / mu_new[j]);
     }
-
-    // 3. Resample one particle proportional to exp(log_w)
-    int idx = categorical_logit_rng(log_w);
-
-    // 4. Generate posterior predictive mean and replicate draw
-    mu_new[j]    = exp(beta0 + beta1 * log(x_cand[idx]));
-    y_new_rep[j] = gamma_rng(shape, shape / mu_new[j]);
   }
 }

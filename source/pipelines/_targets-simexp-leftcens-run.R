@@ -9,7 +9,7 @@ library(targets)
 library(tarchetypes)
 library(tidyverse) |> suppressPackageStartupMessages()
 
-tar_visnetwork()
+tar_visnetwork(targets_only = TRUE)
 #tar_visnetwork(physics = TRUE, targets_only = TRUE)
 
 tar_make(use_crew = TRUE, as_job = TRUE)
