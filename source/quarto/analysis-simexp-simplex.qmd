@@ -29,22 +29,44 @@ nrep <- length(unique(predeval_summary$.rep))
 
 <br>
 
+## Sampling design
+
+This simulation experiment assumes the data come from a **double-double-sampling** study in which soil texture is measured with two *different lab methods* (eg. sieve-pipette vs. laser diffraction) in soil samples from the *same field protocol*; i.e. we consider only 1 measurement error component (lab error).
+
+<br>
+
+## Logic of the simulation experiment
+
+1.  Simulate "latent (error-free)" soil texture data that mimics a true distribution. Label this $X$ (non-reference method).
+2.  Apply a transformation $X \rightarrow Y$. This gives us latent values for the reference method.
+3.  Add measurement error to both $X$ and $Y$ to give "observed data".
+4.  Calibrate a TF using the "observed data". Multiple candidate TF are considered.
+5.  Simulate an independent dataset from the same underlying distribution.
+6.  Predict the reference method values in this new dataset using the calibrated TF.
+7.  Evaluate predictions (prediction error, coverage probability).
+
+<br>
+
 ## Design of the experiment
 
 This simulation experiment is used to represent compositional soil descriptors like the particle size distribution. 
 The design of the experiment is analogous to the experiment with normally and gamma distributed data, but some alterations were made to accommodate for the compositional structure (constrained to sum to 100%).
 
-We make use of the isometric log-ratio (ILR) transformation between the 3-dimensional simplex ($*$) and the 2-dimensional real space because it is easier to work in the latter. 
+We make use of the **isometric log-ratio (ILR) transformation** between the 3-dimensional simplex ($*$) and the 2-dimensional real space because it is easier to work in the latter. 
+All information is preserved in this transformation and the inverse transform allows to put all estimates back in the simplex.
+
 Denote an observation ($i = 1, \dots, N)$ of the tuple of clay, silt, sand as $\mathbf{p}_i^* = (p_{i1}^*, p_{i2}^*, p_{i3}^*)$ (summing to 1; the ordering of components is not of interest as we do not need to interpret model coefficients, we are only interested in making predictions, hence we use the ordering clay-silt-sand throughout). 
 The isometric log-ratio is defined as follows, transforming the 3-dimensional simplex to the 2-dimensional real space with the two real components ($\mathbf{p}$) being orthogonal:
+
 $$
 \begin{align}
 p_{i1} &= \sqrt{\frac{1}{2}} \log\left(\frac{p_{i1}^*}{p_{i2}^*}\right) \\
-p_{i2} &= \sqrt{\frac{2}{3}} \log\left(\frac{\sqrt{p_{i1}^*p_{i2}^*}}{p_{i3}^*}\right)
+p_{i2} &= \sqrt{\frac{2}{3}} \log\left(\frac{\sqrt{p_{i1}^*p_{i2}^*}}{p_{i3}^*}\right) \\
+p_{i1} &\mathrel{\perp\!\!\!\perp} p_{i2}
 \end{align}
 $$
 
-The original components can be recovered with the inverse operation. 
+The original components can be recovered with the inverse operation.
 
 We simulate data according to the following method (notation: $X$ = non-reference method, $Y$ = reference method). 
 We first simulate a latent (true) value for the non-reference method on the ILR-scale by sampling from a bivariate Gaussian distribution with mean $\mathbf{\mu}$ and (co-)variance matrix $\mathbf{\Sigma}$. 
@@ -55,18 +77,17 @@ $$
 \mathbf{x}_{i,\text{true}} &\sim \mathbf{N}(\boldsymbol\mu, \mathbf{\Sigma}) \\
 \mathbf{y}_{i,\text{true}} &\sim \mathbf{N}(\alpha + \beta\mathbf{x}_{i,\text{true}}, \sigma_y^2\mathbf{I}_2)
 \end{align}
-$$ {#eq-latents}
-
-Next we add measurement error to both latent variables to represent observed values. 
-We use Gaussian additive measurement error on the ILR-scale. 
-We assume that the measurement error is independent between the two components on the ILR-scale within each method.
+$${#eq-latents}
+ 
+Next we add measurement error to both latent variables to represent observed values. We use Gaussian additive measurement error on the ILR-scale. 
+We assume that the measurement error is independent between the two components on the ILR-scale within each method. 
 For the non-reference method we set the SD of the measurement error to be $\mathbf{\sigma_u}$ and express it as a fraction from the variance of the latent $X$:
 
 $$
 \mathbf{\sigma_u} = \begin{pmatrix} \sigma_{u1} & \sigma_{u2} \end{pmatrix}' = \tau_x \sqrt{\text{tr}(\mathbf{\Sigma})}
 $$
-Small fractions are used because we assume the measurement error to be much smaller than the spread in the population (default $\tau_x$ = .05, but we consider also smaller and larger values).
-The SD for the measurement error in the reference method is taken to be proportional to that of the non-reference method: $\mathbf{\sigma_v} = \tau_{xy}\mathbf{\sigma_u}$ (the default is $\tau_{xy} = 1$ but we will examine other values too). 
+Small fractions are used because we assume the measurement error to be much smaller than the spread in the population (default $\tau_x$ = .05, but we consider also smaller and larger values). 
+The SD for the measurement error in the reference method is taken to be proportional to that of the non-reference method: $\mathbf{\sigma_v} = \tau_{xy}\mathbf{\sigma_u}$ (the default is $\tau_{xy} = 1$ but we will examine other values too).
 We allow for a correlation (of strength $\rho$) between the measurement errors in corresponding components of both methods (the default is $\rho = 0$ but we will examine other values too).
 
 $$
@@ -93,9 +114,12 @@ $$
 \end{align}
 $$
 
-Below we show an example of a simulated dataset of 5 soil samples measured with both methods. We visualize both the latent and observed values on the ternary plot.
+In @fig-exampleSim we show an example of a simulated dataset of 5 soil samples measured with both methods. We visualize both the latent and observed values on the ternary plot.
 
 ```{r}
+#| label: fig-exampleSim
+#| fig-cap: "Five simulated soil samples: latent and observed values of the reference and non-reference method."
+
 source(here("source/R/simulate-data-simplex.R"))
 
 set.seed(123)
@@ -126,9 +150,12 @@ data_test$psd_new %>%
         legend.position.inside = c(.5, .7))
 ```
 
-Below we show a simulated dataset with 200 samples for each component separately.
+In @fig-exampleSim2 we show a simulated dataset with 200 samples for each component separately.
 
 ```{r}
+#| label: fig-exampleSim2
+#| fig-cap: "Scatter plots of reference method vs. non-reference method for each component separately. The spread is larger in the 'observed' values reflecting the addition of measurement error."
+
 source(here("source/R/simulate-data-simplex.R"))
 
 set.seed(123)
@@ -148,12 +175,16 @@ data_test$psd_new %>%
   geom_point() + 
   geom_abline(slope = 1, intercept = 0, lty = 2) +
   scale_x_continuous(labels = scales::percent) +
-  scale_y_continuous(labels = scales::percent)
+  scale_y_continuous(labels = scales::percent) +
+  theme_minimal()
 ```
 
-The same dataset of 200 observations in a ternary plot:
+@fig-exampleSim3 shows same dataset of 200 observations in a ternary plot:
 
 ```{r}
+#| label: fig-exampleSim3
+#| fig-cap: "Ternary plots of paired reference method vs. non-reference method."
+
 set.seed(123)
 data_test$psd_new %>%
   slice_sample(n = 200) %>%
@@ -171,30 +202,39 @@ The calibration dataset (varying sample size $N$) and validation dataset ($N$ = 
 
 $$
 \tau_u = \frac{\mathbf{\sigma_{u}}_{\text{, validation}}}{\mathbf{\sigma_{u}}_{\text{, calibration}}} \\
-\tau_v = \frac{\mathbf{\sigma_{v}}_{\text{, validation}}}{\mathbf{\sigma_{v}}_{\text{, calibration}}} \\
+\tau_v = \frac{\mathbf{\sigma_{v}}_{\text{, validation}}}{\mathbf{\sigma_{v}}_{\text{, calibration}}}
 $$
 
-The following values of each parameter are examined. One parameter is varied at a time while the others are kept at the default value (first value indicated). This gives a total of 26 scenario's: each scenario is replicated `r nrep` times.
+The following values of each parameter are examined. One parameter is varied at a time while the others are kept at the default value (first value indicated). 
+This gives a total of 26 scenario's: each scenario is replicated `r nrep` times.
 
-| Parameter              | Values                                   |
-|------------------------|------------------------------------------|
-|$N$                     |200, 100, 500                             |
-|$\mu_1$[^1]             |0.5                                       |
-|$\mu_2$[^1]             |0.25                                      |
-|$\Sigma_{11}$[^1]       |0.16                                      |
-|$\Sigma_{12}$[^1]       |-0.14                                     |
-|$\Sigma_{22}$[^1]       |1.34                                      |
-|$\alpha$                |0, -0.5, 0.5                              |
-|$\beta$                 |1, 0.7, 1.3                               |
-|$\sigma_y$              |0.1, 0.01, 0.2                            |
-|$\tau_x$                |0.05, 0.01, 0.1, 0.2                      |
-|$\tau_{xy}$             |1, 0.9, 1.1                               |
-|$\rho$                  |0, 0.5, 0.9                               |
-|$\tau_u$, $\tau_v$      |1, 0.8, 1.2, 1.5                          |
+| Parameter          | Values               |
+|--------------------|----------------------|
+| $N$                | 200, 100, 500        |
+| $\mu_1$[^1]        | 0.5                  |
+| $\mu_2$[^2]        | 0.25                 |
+| $\Sigma_{11}$[^3]  | 0.16                 |
+| $\Sigma_{12}$[^4]  | -0.14                |
+| $\Sigma_{22}$[^5]  | 1.34                 |
+| $\alpha$           | 0, -0.5, 0.5         |
+| $\beta$            | 1, 0.7, 1.3          |
+| $\sigma_y$         | 0.1, 0.01, 0.2       |
+| $\tau_x$           | 0.05, 0.01, 0.1, 0.2 |
+| $\tau_{xy}$        | 1, 0.9, 1.1          |
+| $\rho$             | 0, 0.5, 0.9          |
+| $\tau_u$, $\tau_v$ | 1, 0.8, 1.2, 1.5     |
 
 : Table: Parameter values for the scenario's of the experiment. The default value is the first in each list.
 
-[^1] These parameters are kept fixed and were obtained from fitting a multivariate normal distribution to ILR-transformed particle size distributions of European soil data (Eurofins data).
+[^1]: These parameters are kept fixed and were obtained from fitting a multivariate normal distribution to ILR-transformed particle size distributions of European soil data (Eurofins data).
+
+[^2]: These parameters are kept fixed and were obtained from fitting a multivariate normal distribution to ILR-transformed particle size distributions of European soil data (Eurofins data).
+
+[^3]: These parameters are kept fixed and were obtained from fitting a multivariate normal distribution to ILR-transformed particle size distributions of European soil data (Eurofins data).
+
+[^4]: These parameters are kept fixed and were obtained from fitting a multivariate normal distribution to ILR-transformed particle size distributions of European soil data (Eurofins data).
+
+[^5]: These parameters are kept fixed and were obtained from fitting a multivariate normal distribution to ILR-transformed particle size distributions of European soil data (Eurofins data).
 
 <br>
 
@@ -212,7 +252,6 @@ $$
 \boldsymbol\beta &\sim \mathbf{N}(0, 10) \\
 \Omega &\sim \text{LKJcorr}(4) \\
 \tau_d &\sim \text{Cauchy}^+(0, 2.5) \\
-
 \text{likelihood:} \\
 \boldsymbol\mu_i &= \boldsymbol\beta\mathbf{x}_{i,\text{obs}}\\
 \Sigma &= \text{diag}(\tau_d) \times \Omega \times \text{diag}(\tau_d) \\
@@ -238,103 +277,29 @@ Not surprisingly of course, since the data generating mechanism used the multiva
 
 ### extra? independent beta-models
 
-Idea for an extra approach: making three separate beta-regression models for each component (no ILR transformation) and post-hoc normalizing the predictions to sum to 100%.
+Idea for an extra approach: making three separate beta-regression models for each component (no ILR transformation) and post-hoc normalizing the predictions to sum to 100%. 
 I don't really find it an appealing approach but I have not yet read a TF that uses a multivariate model for the PSD, all fit separate models. 
-I'm just wondering how to normalize the predictions: if we have for 1 new observation 1000 posterior predictive draws for 3 independent models (clay/silt/sand) we could make 1000^3 combinations and normalize them. Overkill? 
+I'm just wondering how to normalize the predictions: if we have for 1 new observation 4000 posterior predictive draws for 3 independent models (clay/silt/sand) we could make 4000\^3 combinations and normalize them (there is no reason to pair the $k^{\text{th}}$ draws from each model as they are independent). Overkill?
 
 <br>
 
 ## Evaluation of the models
 
-We use the following model evaluation metrics in this experiment. 
+We use the following model evaluation metrics in this experiment.
 
-The first is the Aitchinson distance between the posterior predictive mean (point estimate) and the measured value of the new observation (bias).
-This distance can be calculated as the Euclidean distance in the ILR-space:
+The first is the Aitchinson distance between the posterior predictive mean (point estimate) and the measured value of the new observation (bias) (see Appendix for some reference values of this metric). This distance can be calculated as the Euclidean distance in the ILR-space. 
+This is averaged across all observations in the validation dataset to yield the mean Aitchinson distance (MAD):
+
 $$
 \begin{aligned}
 \hat{\mathbf{y}}_i &= \frac{1}{K}\sum_{k=1}^K \mathbf{y}_{ik} \ \ (\text{mean of K posterior predictive draws}) \\
-A_i &= ||\hat{\mathbf{y}}_i - \mathbf{y}_{i,\text{obs}}||
+A_i &= ||\hat{\mathbf{y}}_i - \mathbf{y}_{i,\text{obs}}|| \\
+\text{MAD} &= \frac{1}{N}\sum_{i=1}^NA_i
 \end{aligned}
 $$
-This is averaged across all observations in the validation dataset to yield the mean Aitchinson distance (MAD = $\frac{1}{N}\sum_{i=1}^NA_i$). 
-In order to have some reference values for the Aitchinson distance: it is infinite between the corners of the ternary plot, it is 6.5 between points near the corners (98-1-1 distributions) and the values below show the distance between the geometric centers of the USDA classes (these distances are larger than the distances we encounter in the simulations).
-
-```{r}
-# Aitchinson distance between the corners = infinite
-
-# points close to the corners
-# reference values Aitchinson distance to get some context
-# x <- matrix(
-#   c(.98, .01, .01,  # ~100% clay
-#     .01, .98, .01,  # ~100% silt
-#     .01, .01, .98), # ~100% sand
-#   byrow = TRUE, nrow = 3
-# )
-
-# distance between near-corners = 6.5
-# compositions::dist(compositions::ilr(x))
-
-# distance between centers of USDA classes
-data("USDA", package = "ggtern")
-
-# Ternary -> Cartesian (equilateral triangle)
-# x = 0.5 * (2*Silt + Clay) / total ; y = (sqrt(3)/2) * Clay / total
-poly_centroid <- function(x, y) {
-  n  <- length(x)
-  x2 <- c(x[-1], x[1])
-  y2 <- c(y[-1], y[1])
-  cr <- x * y2 - x2 * y
-  A  <- sum(cr) / 2
-  c(cx = sum((x + x2) * cr) / (6 * A),
-    cy = sum((y + y2) * cr) / (6 * A))
-}
-
-centers <- USDA %>%
-  group_by(Label) %>%
-  group_modify(~ {
-    d     <- .x
-    total <- d$Clay + d$Silt + d$Sand
-    x     <- 0.5 * (2 * d$Silt + d$Clay) / total
-    y     <- (sqrt(3) / 2) * d$Clay / total
-    cc    <- poly_centroid(x, y)
-
-    # Cartesian -> ternary
-    Clay <- cc["cy"] / (sqrt(3) / 2)
-    Silt <- cc["cx"] - 0.5 * Clay
-    Sand <- 1 - Clay - Silt
-    tibble(Clay = Clay * 100, Silt = Silt * 100, Sand = Sand * 100)
-  }) %>%
-  ungroup()
-
-# ggtern(USDA, aes(Sand, Clay, Silt)) +
-#   geom_polygon(aes(group = Label), fill = NA, colour = "grey40") +
-#   geom_point(data = centers, size = 5)
-
-distmat <- as.matrix( compositions::dist(compositions::ilr(centers)) )
-rownames(distmat) <- colnames(distmat) <- centers$Label
-distmat[upper.tri(distmat)] <- NA_real_
-diag(distmat)               <- NA_real_
-
-as.data.frame(distmat) %>%
-  rownames_to_column(var = "class") %>%
-  pivot_longer(
-    centers$Label, names_to = "other_class", 
-    values_to = "aitch_dist"
-  ) %>%
-  mutate(
-    class = factor(class, centers$Label), 
-    other_class = factor(other_class, centers$Label), 
-  ) %>%
-  ggplot(aes(class, other_class, fill = aitch_dist)) +
-  geom_tile() +
-  scale_fill_continuous(na.value = "white") +
-  theme_bw() +
-  theme(axis.text.x = element_text(angle = 45, hjust = 1)) +
-  labs(x = "", y = "", fill = "Aitchinson distance")
-```
 
 The second metric is the prediction ellipse coverage probability (PECP). 
-Instead of the usual 95% prediction interval, we now construct a 95% prediction ellipse in the ILR-space and check whether the ILR-coordinates of the observed validation sample lie in this ellipse or not.
+Instead of the usual 95% prediction interval, we now construct a 95% prediction ellipse in the ILR-space and check whether the ILR-coordinates of the observed validation sample lie in this ellipse or not. 
 This is done via the Mahalanobis distance $D$; if $D^2 \leq \chi^2_{.95, \nu = 2}$ then the observation falls in the prediction ellipse.
 
 $$
@@ -345,7 +310,7 @@ D^2 &= (\mathbf{y}_{i,\text{obs}} - \hat{\mathbf{y}}_i)'\hat{\Sigma}_y^{-1} (\ma
 $$
 
 The following figure shows an illustration of a prediction for a single new observation using the multivariate linear model (the TF-model was trained on 100 calibration observations). 
-The USDA limits are added for reference.
+The USDA limits are added for reference. 
 The posterior predictive draws could be used to make categorical statements (% of draws in each soil type).
 
 ```{r}
@@ -407,25 +372,27 @@ ggtern() +
 ```
 
 The third metric is the proportion of explained variance:
+
 $$
 R^2 = 1 - \frac{\sum_{i=1}^N A_i^2}{\sum_{i=1}^N ||\bar{\mathbf{y}} - \mathbf{y}_{i,\text{obs}}||^2}
 $$
 
-The fourth metric is the Energy Score (ES) which is a multivariate extension of the Continuous Ranked Probability Score (CRPS) which we used in the normal and gamma DGM.
+The fourth metric is the Energy Score (ES) which is a multivariate extension of the Continuous Ranked Probability Score (CRPS) which we used in the normal and gamma DGM. 
 This metric exploits the complete posterior predictive distribution instead of relying on posterior point estimates.
 
 $$
 \text{ES}_i = \frac{1}{K}\sum_{k=1}^K ||\mathbf{y}_{ik} - \mathbf{y}_{i,\text{obs}}|| - \frac{1}{2K^2}\sum_{k=1}^K\sum_{k'=1}^K ||\mathbf{y}_{ik} - \mathbf{y}_{ik'}||
 $$
 
-The difference in energy scores between all pairs of models are calculated.
+The difference in energy scores between all pairs of models are calculated. 
 Statistical significance is assessed at the 5% level.
 
 <br>
 
 ## Results
 
-The following figures display the results of the simulation experiment. Except for @fig-ratiosdme we hardly see any difference between the performance of the three models, just like in the normal and gamma data generating mechanisms.
+The following figures display the results of the simulation experiment. 
+Except for @fig-ratiosdme we hardly see any difference between the performance of the three models, just like in the normal and gamma data generating mechanisms.
 
 ### Point estimate predictions
 
@@ -513,14 +480,12 @@ display_results("RatioSDme") +
   labs(x = expression(SD[validation]/SD[calibration]))
 ```
 
-
-
 ### Distributional metrics
 
 Instead of showing the energy score values and SE's, we focus on the model comparison. 
-The graphs show the number of times each model is selected as the best model for each pairwise comparison and whether the comparison was statistically significant or not (1.96 * SE < or > 0).
-The values on the x-axis are the values from each of the examined scenario parameters.
-The pairwise comparisons are mostly non-significant indicating only marginal differences between the models.
+The graphs show the number of times each model is selected as the best model for each pairwise comparison and whether the comparison was statistically significant or not (1.96 \* SE \< or \> 0). 
+The values on the x-axis are the values from each of the examined scenario parameters. 
+The pairwise comparisons are mostly non-significant indicating only marginal differences between the models. 
 Only in the scenario's where the calibration and validation data have different measurement error distributions does the model with known $\Sigma$ come out as significantly better most of the time.
 
 ```{r}
@@ -611,13 +576,11 @@ display_results("Beta")
 display_results("RatioSDme")
 ```
 
-
 ## Model diagnostics: MCMC $\hat{R}$
 
 The following figures display the $\hat{R}$ statistic of the MCMC for each of the model parameters. 
 The red dashed lines are at 1.00 and 1.01. 
-The boxplots are aggregated across scenario's because the values were similar in each of them. 
-The results are similar as in the normal and gamma simulations: the model with unknown SD of the measurement error is hard to fit; the parameters are non-identifiable from a single observation. 
+The boxplots are aggregated across scenario's because the values were similar in each of them. The results are similar as in the normal and gamma simulations: the model with unknown SD of the measurement error is hard to fit; the parameters are non-identifiable from a single observation. 
 Replicates would be needed to use this model.
 
 ```{r, echo = F, warning = F}
@@ -647,5 +610,80 @@ mcmcdx_summary %>%
 
 ...
 
+## Appendix
 
+In order to have some reference values for the Aitchinson distance: it is infinite between the corners of the ternary plot, it is 6.5 between points near the corners (98-1-1 distributions) and the values below show the distance between the geometric centers of the USDA classes (these distances are larger than the distances we encounter in the simulations).
 
+```{r}
+# Aitchinson distance between the corners = infinite
+
+# points close to the corners
+# reference values Aitchinson distance to get some context
+# x <- matrix(
+#   c(.98, .01, .01,  # ~100% clay
+#     .01, .98, .01,  # ~100% silt
+#     .01, .01, .98), # ~100% sand
+#   byrow = TRUE, nrow = 3
+# )
+
+# distance between near-corners = 6.5
+# compositions::dist(compositions::ilr(x))
+
+# distance between centers of USDA classes
+data("USDA", package = "ggtern")
+
+# Ternary -> Cartesian (equilateral triangle)
+# x = 0.5 * (2*Silt + Clay) / total ; y = (sqrt(3)/2) * Clay / total
+poly_centroid <- function(x, y) {
+  n  <- length(x)
+  x2 <- c(x[-1], x[1])
+  y2 <- c(y[-1], y[1])
+  cr <- x * y2 - x2 * y
+  A  <- sum(cr) / 2
+  c(cx = sum((x + x2) * cr) / (6 * A),
+    cy = sum((y + y2) * cr) / (6 * A))
+}
+
+centers <- USDA %>%
+  group_by(Label) %>%
+  group_modify(~ {
+    d     <- .x
+    total <- d$Clay + d$Silt + d$Sand
+    x     <- 0.5 * (2 * d$Silt + d$Clay) / total
+    y     <- (sqrt(3) / 2) * d$Clay / total
+    cc    <- poly_centroid(x, y)
+
+    # Cartesian -> ternary
+    Clay <- cc["cy"] / (sqrt(3) / 2)
+    Silt <- cc["cx"] - 0.5 * Clay
+    Sand <- 1 - Clay - Silt
+    tibble(Clay = Clay * 100, Silt = Silt * 100, Sand = Sand * 100)
+  }) %>%
+  ungroup()
+
+# ggtern(USDA, aes(Sand, Clay, Silt)) +
+#   geom_polygon(aes(group = Label), fill = NA, colour = "grey40") +
+#   geom_point(data = centers, size = 5)
+
+distmat <- as.matrix( compositions::dist(compositions::ilr(centers)) )
+rownames(distmat) <- colnames(distmat) <- centers$Label
+distmat[upper.tri(distmat)] <- NA_real_
+diag(distmat)               <- NA_real_
+
+as.data.frame(distmat) %>%
+  rownames_to_column(var = "class") %>%
+  pivot_longer(
+    centers$Label, names_to = "other_class", 
+    values_to = "aitch_dist"
+  ) %>%
+  mutate(
+    class = factor(class, centers$Label), 
+    other_class = factor(other_class, centers$Label), 
+  ) %>%
+  ggplot(aes(class, other_class, fill = aitch_dist)) +
+  geom_tile() +
+  scale_fill_continuous(na.value = "white") +
+  theme_bw() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1)) +
+  labs(x = "", y = "", fill = "Aitchinson distance")
+```
