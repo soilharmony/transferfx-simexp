@@ -2,6 +2,14 @@
 // STAN model for TF on left-censored gamma-distributed soil descriptors
 // with help from Gemini
 
+// the strategy as suggested by Hans in the brms issue is used to speed up
+// computation time (here we need to apply it both on the predictor and on
+// the outcome, but it's the same strategy as in the issue)
+// https://github.com/paul-buerkner/brms/issues/1657
+// this strategy with imputed values is much faster than using the CDF to 
+// integrate out the censored predictor and outcome (> 20 times faster in 
+// preliminary trials)
+
 data {
   // observed variables (= LoD for censored observations)
   int<lower=0> N;     // number of observations
@@ -11,10 +19,10 @@ data {
   array[N] int<lower=0, upper=1> x_obs_ci; 
   array[N] int<lower=0, upper=1> y_obs_ci;
   
-  // // new observations in the validation data
-  // int<lower=0> N_val;
-  // array[N_val] real<lower=0> x_obs_c_val; 
-  // array[N_val] int<lower=0, upper=1> x_obs_ci_val; 
+  // new observations in the validation data
+  int<lower=0> N_val;
+  vector<lower=0>[N_val] x_obs_c_val;
+  array[N_val] int<lower=0, upper=1> x_obs_ci_val;
 }
 
 transformed data {
@@ -37,7 +45,7 @@ transformed data {
   }
   
   // censoring index vector (outcome)
-  int<lower=0> N_cen_y = sum(y_obs_ci); 
+  int<lower=0> N_cen_y = sum(y_obs_ci);
   int<lower=0> N_uncen_y = N - N_cen_y;
   array[N_cen_y] int<lower=0, upper=N> idx1_y;
   array[N_uncen_y] int<lower=0, upper=N> idx0_y;
@@ -54,24 +62,38 @@ transformed data {
     }
   }
   
-  // Precompute constant log-Jacobian once
-  real log_jac_x = sum(log(x_obs_c[idx1_x]));
-  // for (i in 1:N) {
-  //   if (x_obs_ci[i] == 1) {
-  //     log_jac_x += log(x_obs_c[i]);
-  //   }
-  // }
+  // LoD for predictor and outcome
+  vector<lower=0>[N_cen_x] LoDx = x_obs_c[idx1_x];
+  vector<lower=0>[N_cen_y] LoDy = y_obs_c[idx1_y];
+  
+  // validation data: predictor censoring index vector
+  int<lower=0> N_cen_x_val = sum(x_obs_ci_val);
+  int<lower=0> N_uncen_x_val = N_val - N_cen_x_val;
+  array[N_cen_x_val] int<lower=0, upper=N_val> idx1_x_val;
+  array[N_uncen_x_val] int<lower=0, upper=N_val> idx0_x_val;
+  {
+    int a = 1; int b = 1;
+    for (i in 1:N_val) {
+      if (x_obs_ci_val[i] == 0) {
+        idx0_x_val[a] = i;
+        a += 1;
+      } else {
+        idx1_x_val[b] = i;
+        b += 1;
+      }
+    }
+  }
+  vector<lower=0>[N_cen_x_val] LoDx_val = x_obs_c_val[idx1_x_val];
 }
 
 parameters {
   // censored predictor
   real<lower=0> mu_x;
   real<lower=0> cv_x;
-  // latent variables on [0, 1] scale for left-censored predictors
-  // transform them to [0, LoD] scale, which is why log_jac_x is necessary
-  // (change-of-variables)
-  // no prior on x_cen_raw = uniform prior on [0, 1]
-  vector<lower=0, upper=1>[N_cen_x] x_cen_raw;
+  vector<lower=1e-6, upper=LoDx>[N_cen_x] x_imp;
+  
+  // censored outcome
+  vector<lower=1e-6, upper=LoDy>[N_cen_y] y_imp;
   
   // gamma-GLM regression model
   real<lower=0> shape;
@@ -80,17 +102,22 @@ parameters {
 }
 
 transformed parameters {
-  // latent censored predictor
+  // distribution of the censored predictor
   real<lower=0> shape_x = inv_square(cv_x);
   real<lower=0> rate_x  = shape_x / mu_x;
-  
-  // reconstruct full predictor vector (observed + scaled latent values)
-  vector<lower=1e-6>[N] x_full;
-  x_full[idx0_x] = x_obs_c[idx0_x];
-  x_full[idx1_x] = x_obs_c[idx1_x] .* x_cen_raw;
 }
 
 model {
+  // local declaration in model block to prevent cluttering the output (*)
+  // * combine observed and imputed predictor
+  vector[N] x_full;
+  x_full[idx0_x] = x_obs_c[idx0_x]; // observed 
+  x_full[idx1_x] = x_imp;           // imputed
+  // * combine observed and imputed outcome
+  vector[N] y_full;
+  y_full[idx0_y] = y_obs_c[idx0_y]; // observed
+  y_full[idx1_y] = y_imp;           // imputed
+  
   // prior on latent predictor
   // simulation DGM: mu_x = 1, cv_x = .5
   mu_x ~ lognormal(0, 2);
@@ -101,47 +128,34 @@ model {
   beta1 ~ normal(1, .5);
   shape ~ lognormal(0, 1);
   
-  // latent predictor prior + precomputed constant Jacobian
+  // contribution for the (imputed) censored predictor
   x_full ~ gamma(shape_x, rate_x);
-  target += log_jac_x; // optional: keeps target exact, 0 runtime cost
-
-  // outcome model: PDF for uncensored observations, CDF otherwise
-  // gamma-GLM on x_full as predictor
+  
+  // outcome model: gamma-GLM on x_full as predictor
   vector[N] mu = exp(beta0 + beta1 * log(x_full));
-  target += gamma_lpdf(y_obs_c[idx0_y] | shape, shape ./ mu[idx0_y]);
-  target += gamma_lcdf(y_obs_c[idx1_y] | shape, shape ./ mu[idx1_y]);
-  
-  
-  // for (i in 1:N) {
-  //   if (y_obs_ci[i] == 0) {
-  //     y_obs_c[i] ~ gamma(shape, shape / mu[i]);
-  //   } else {
-  //     target += gamma_lcdf(y_obs_c[i] | shape, shape / mu[i]);
-  //   }
-  // }
+  y_full ~ gamma(shape, shape ./ mu);
 }
 
 generated quantities {
-  // array[N_val] real<lower=0> mu_new; // mean for the posterior prediction
-  // array[N_val] real<lower=0> y_new_rep; // posterior predictive draws
-  // 
-  // for (i in 1:N_val) {
-  //   real x_val_imp;
-  //   if (x_obs_ci_val[i] == 0) {
-  //     // Uncensored predictor: use observed value directly
-  //     x_val_imp = x_obs_c_val[i];
-  //   } else {
-  //     // Censored predictor (x <= LoD): rejection sampling
-  //     // sample from Gamma(shape_x, rate_x) until we get a value below the LoD
-  //     real x_draw = gamma_rng(shape_x, rate_x);
-  //     while (x_draw > x_obs_c_val[i]) {
-  //       x_draw = gamma_rng(shape_x, rate_x);
-  //     }
-  //     x_val_imp = x_draw;
-  //   }
-  // 
-  //   // posterior predictive mean and draw
-  //   mu_new[i]    = exp(beta0 + beta1 * log(x_val_imp));
-  //   y_new_rep[i] = gamma_rng(shape, shape / mu_new[i]);
-  // }
+  vector[N_val] mu_new;
+  array[N_val] real<lower=0> y_new_rep;
+
+  {
+    // local vector so x_val_full isn't saved to output
+    vector[N_val] x_val_full;
+    x_val_full[idx0_x_val] = x_obs_c_val[idx0_x_val];
+
+    // rejection sampling only over the censored subset
+    for (i in 1:N_cen_x_val) {
+      real x_draw = gamma_rng(shape_x, rate_x);
+      while (x_draw > LoDx_val[i]) {
+        x_draw = gamma_rng(shape_x, rate_x);
+      }
+      x_val_full[idx1_x_val[i]] = x_draw;
+    }
+
+    // vectorized mean and posterior predictive draws
+    mu_new = exp(beta0 + beta1 * log(x_val_full));
+    y_new_rep = gamma_rng(shape, shape ./ mu_new);
+  }
 }
