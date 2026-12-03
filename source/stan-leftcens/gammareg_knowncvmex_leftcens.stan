@@ -13,19 +13,19 @@ data {
   array[N] int<lower=0, upper=1> y_obs_ci;
   
   // new observations in the validation data
-  // int<lower=0> N_val;
-  // array[N_val] real<lower=0> x_obs_c_val; 
-  // array[N_val] int<lower=0, upper=1> x_obs_ci_val;
+  int<lower=0> N_val;
+  vector<lower=0>[N_val] x_obs_c_val;
+  array[N_val] int<lower=0, upper=1> x_obs_ci_val;
   
   // known CV of measurement error in calibration & validation data
   real<lower=0> cv_mex;
-  //real<lower=0> cv_mex_val;
+  real<lower=0> cv_mex_val;
 }
 
 transformed data {
   // gamma shape parameter of the measurement error
   real<lower=0> shape_mex = inv_square(cv_mex);
-  //real<lower=0> shape_mex_val = inv_square(cv_mex_val);
+  real<lower=0> shape_mex_val = inv_square(cv_mex_val);
   
   // censoring index vector (predictor)
   int<lower=0> N_cen_x = sum(x_obs_ci); 
@@ -68,23 +68,23 @@ transformed data {
   vector<lower=0>[N_cen_y] LoDy = y_obs_c[idx1_y];
   
   // validation data: predictor censoring index vector
-  // int<lower=0> N_cen_x_val = sum(x_obs_ci_val);
-  // int<lower=0> N_uncen_x_val = N_val - N_cen_x_val;
-  // array[N_cen_x_val] int<lower=0, upper=N_val> idx1_x_val;
-  // array[N_uncen_x_val] int<lower=0, upper=N_val> idx0_x_val;
-  // {
-  //   int a = 1; int b = 1;
-  //   for (i in 1:N_val) {
-  //     if (x_obs_ci_val[i] == 0) {
-  //       idx0_x_val[a] = i;
-  //       a += 1;
-  //     } else {
-  //       idx1_x_val[b] = i;
-  //       b += 1;
-  //     }
-  //   }
-  // }
-  // vector<lower=0>[N_cen_x_val] LoDx_val = x_obs_c_val[idx1_x_val];
+  int<lower=0> N_cen_x_val = sum(x_obs_ci_val);
+  int<lower=0> N_uncen_x_val = N_val - N_cen_x_val;
+  array[N_cen_x_val] int<lower=0, upper=N_val> idx1_x_val;
+  array[N_uncen_x_val] int<lower=0, upper=N_val> idx0_x_val;
+  {
+    int a = 1; int b = 1;
+    for (i in 1:N_val) {
+      if (x_obs_ci_val[i] == 0) {
+        idx0_x_val[a] = i;
+        a += 1;
+      } else {
+        idx1_x_val[b] = i;
+        b += 1;
+      }
+    }
+  }
+  vector<lower=0>[N_cen_x_val] LoDx_val = x_obs_c_val[idx1_x_val];
 }
 
 parameters {
@@ -145,50 +145,63 @@ model {
 }
 
 generated quantities {
-  // keep for a later time
-  // array[N_val] real<lower=0> mu_new;  
-  // array[N_val] real<lower=0> y_new_rep;
-  // 
-  // {
-  //   int M = 20;
-  //   vector[M] x_cand;
-  //   vector[M] log_w;
-  // 
-  //   for (j in 1:N_val) {
-  //     int any_finite = 0;
-  // 
-  //     for (m in 1:M) {
-  //       x_cand[m] = gamma_rng(shape_x, rate_x);
-  //       real lw;
-  //       if (x_obs_ci_val[j] == 0) {
-  //         lw = gamma_lpdf(
-  //           x_obs_c_val[j] | shape_mex_val, shape_mex_val / x_cand[m]
-  //         );
-  //       } else {
-  //         lw = gamma_lcdf(
-  //           x_obs_c_val[j] | shape_mex_val, shape_mex_val / x_cand[m]
-  //         );
-  //       }
-  // 
-  //       if (is_inf(lw) || is_nan(lw)) {
-  //         log_w[m] = -1e10; // safe finite floor (effectively zero probability)
-  //       } else {
-  //         log_w[m] = lw;
-  //         any_finite = 1;
-  //       }
-  //     }
-  // 
-  //     real x_val_imp;
-  //     if (any_finite == 1) {
-  //       int idx = categorical_logit_rng(log_w);
-  //       x_val_imp = x_cand[idx];
-  //     } else {
-  //       // Fallback if all M prior draws underflowed during early warmup
-  //       x_val_imp = (x_obs_ci_val[j] == 0) ? x_obs_c_val[j] : 0.5 * x_obs_c_val[j];
-  //     }
-  // 
-  //     mu_new[j]    = exp(beta0 + beta1 * log(x_val_imp));
-  //     y_new_rep[j] = gamma_rng(shape, shape / mu_new[j]);
-  //   }
-  // }
+  vector[N_val] mu_new;
+  array[N_val] real<lower=0> y_new_rep;
+
+  {
+    // (1) reconstruct noisy x_meas for censored validation data
+    //     via rejection sampling
+    vector[N_val] x_val_meas;
+    x_val_meas[idx0_x_val] = x_obs_c_val[idx0_x_val]; // observed values
+
+    // marginal distribution of x_meas is approximately Gamma with 
+    // combined CV = sqrt(cv_x^2 + cv_mex^2 + (cv_x * cv_mex)^2)
+    real cv_meas_val = sqrt(
+      square(cv_x) + square(cv_mex_val) + square(cv_x * cv_mex_val)
+    );
+    real shape_meas_val = inv_square(cv_meas_val);
+    real rate_meas_val  = shape_meas_val / mu_x;
+    
+    // rejection sampling for censored values
+    for (i in 1:N_cen_x_val) {
+      real xm_draw = gamma_rng(shape_meas_val, rate_meas_val);
+      while (xm_draw > LoDx_val[i]) {
+        xm_draw = gamma_rng(shape_meas_val, rate_meas_val);
+      }
+      x_val_meas[idx1_x_val[i]] = xm_draw;
+    }
+
+    // (2) importance resampling to infer x_val_true | x_val_meas
+    int M = 50;
+    vector[N_val] x_val_true;
+
+    for (j in 1:N_val) {
+      vector[M] x_cand;
+      vector[M] log_w;
+      int any_finite = 0;
+
+      for (m in 1:M) {
+        x_cand[m] = gamma_rng(shape_x, rate_x);
+        real lw = gamma_lpdf(
+          x_val_meas[j] | shape_mex_val, shape_mex_val / x_cand[m]
+        );
+        if (is_inf(lw) || is_nan(lw)) {
+          log_w[m] = -1e10;
+        } else {
+          log_w[m] = lw;
+          any_finite = 1;
+        }
+      }
+
+      if (any_finite == 1) {
+        x_val_true[j] = x_cand[categorical_logit_rng(log_w)];
+      } else {
+        x_val_true[j] = x_val_meas[j];
+      }
+    }
+
+    // (3) posterior predictive outcome conditioned on x_val_true
+    mu_new    = exp(beta0 + beta1 * log(x_val_true));
+    y_new_rep = gamma_rng(shape, shape ./ mu_new);
+  }
 }
