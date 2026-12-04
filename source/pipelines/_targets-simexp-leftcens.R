@@ -20,8 +20,17 @@ cmdstanr::cmdstan_model(
 )
 
 tar_option_set(
-  controller = crew_controller_local(workers = 5)
+  controller = crew_controller_local(workers = 12, seconds_idle = 30),
+  format = "qs",
+  garbage_collection = TRUE,
+  # unload draws from RAM immediately after downstream summary:
+  memory = "transient", 
+  # workers write draws directly to disk (avoids bottlenecking main R process):
+  storage = "worker",    
+  # workers read draws directly from disk:
+  retrieval = "worker"      
 )
+
 tar_source(
   files = c(
     here("source/R/design-simexp-leftcens.R"),
@@ -70,11 +79,11 @@ list(
         ratio_lodyx          = ratio_lodyx
       ),
       seed          = 123,
-      chains        = 4, parallel_chains = 2,
+      chains        = 4, parallel_chains = 1,
       iter_warmup   = 1000,
       iter_sampling = 1000,
       refresh       = 0,
-      batches       = 1,
+      batches       = 8,
       reps          = 2,
       stdout = R.utils::nullfile(),
       stderr = R.utils::nullfile()
