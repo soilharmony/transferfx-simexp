@@ -9,35 +9,55 @@
 #' @param mcmc posterior draws
 #' @param data list of per-dataset Stan data lists
 summarise_predictions <- function(mcmc, data) {
-  #browser()
   
-  preds <- mcmc %>%
-    select(.rep, .dataset_id, contains("y_new_rep")) %>%
-    nest(.by = c(.rep, .dataset_id), .key = "samples") %>%
-    mutate(preds = map(samples, predx_summary)) %>%
-    select(-samples) %>%
-    unnest(preds) %>%
-    mutate(.by = c(.rep, .dataset_id), uniqueid = 1:n())
+  # validation data in usable format
   validation_data <- data.table::rbindlist(
     lapply(data, get_validation_data)
   ) %>% mutate(.by = .dataset_id, uniqueid = 1:n())
+  
+  # extract raw y_new_rep draws and join LoD info before summarising
+  preds <- mcmc %>%
+    select(.rep, .dataset_id, contains("y_new_rep")) %>%
+    nest(.by = c(.rep, .dataset_id), .key = "samples") %>%
+    left_join(
+      validation_data %>% nest(.by = .dataset_id, .key = "val_df"),
+      by = ".dataset_id"
+    ) %>%
+    mutate(preds = purrr::map2(samples, val_df, predx_summary_leftcens)) %>%
+    select(-samples, -val_df) %>%
+    unnest(preds) %>%
+    mutate(.by = c(.rep, .dataset_id), uniqueid = 1:n())
+  
   lppd_crps <- compute_lppd_crps(mcmc, data)
+  
   validation_data %>%
-    left_join(preds, by = c(".dataset_id","uniqueid")) %>%
-    left_join(lppd_crps,  by = c(".dataset_id","uniqueid")) %>%
+    left_join(preds,     by = c(".dataset_id", "uniqueid")) %>%
+    left_join(lppd_crps, by = c(".dataset_id", "uniqueid")) %>%
     select(.rep, .dataset_id, uniqueid, 
            x_obs_new, y_obs_new, x_obs_ci_new, y_obs_ci_new, 
-           yhat, yhat_ll, yhat_ul, lppd, crps)
+           yhat, yhat_cens, yhat_ll, yhat_ul, lppd, crps, R2_bayes)
 }
 
 #' predx_summary
 #' helper function for summarise_predictions()
-predx_summary <- function(samples) {
-  samples_matrix <- t(as.matrix(samples))
+predx_summary_leftcens <- function(samples, val_df) {
+  samples_matrix <- t(as.matrix(samples)) # N_val x D
+  
+  # create censor-clamped matrix for Tobit-style point predictions
+  samples_cens <- samples_matrix
+  cen_idx <- which(val_df$y_obs_ci_new == 1)
+  if (length(cen_idx) > 0) {
+    samples_cens[cen_idx, ] <- pmax(
+      samples_matrix[cen_idx, , drop = FALSE], 
+      val_df$y_obs_new[cen_idx]
+    )
+  }
+  
   data.frame(
-    yhat    = apply(samples_matrix, 1, mean),
-    yhat_ll = apply(samples_matrix, 1, quantile, probs = .025),
-    yhat_ul = apply(samples_matrix, 1, quantile, probs = .975)
+    yhat      = apply(samples_matrix, 1, mean),
+    yhat_cens = apply(samples_cens,   1, mean),
+    yhat_ll   = apply(samples_matrix, 1, quantile, probs = .025),
+    yhat_ul   = apply(samples_matrix, 1, quantile, probs = .975)
   )
 }
 
@@ -79,17 +99,36 @@ val_metrics_leftcens <- function(df) {
   df %>%
     summarise(
       .by = c(model, .rep),
-      MAE  = mean(abs(yhat - y_obs_new)),
-      RMSE = sqrt(mean((yhat - y_obs_new)^2)),
-      MPE  = mean(yhat - y_obs_new),
-      R2   = 1 - sum((y_obs_new - yhat)^2) / sum((y_obs_new-mean(y_obs_new))^2),
-      SDPE = sd(yhat - y_obs_new),
-      PICP = mean(between(y_obs_new, yhat_ll, yhat_ul)),
-      ELPD    = sum(lppd),           # exact expected log predictive density
+      # censor-adjusted point error metrics (removes downward LoD bias)
+      MAE  = mean(abs(yhat_cens - y_obs_new)),
+      RMSE = sqrt(mean((yhat_cens - y_obs_new)^2)),
+      MPE  = mean(yhat_cens - y_obs_new),
+      SDPE = sd(yhat_cens - y_obs_new),
+      
+      # latent Bayesian R2 (uncompressed by LoD)
+      R2 = 1 - 
+        sum((y_obs_new - yhat_cens)^2) / sum((y_obs_new-mean(y_obs_new))^2),
+      #R2 = mean(R2_bayes),
+      
+      # interval-censored coverage (checks yhat_ll <= LoDy when ci == 1)
+      PICP = mean(ifelse(
+        y_obs_ci_new == 0,
+        between(y_obs_new, yhat_ll, yhat_ul),
+        yhat_ll <= y_obs_new
+      )),
+      # uncensored-only coverage as a pure calibration check
+      PICP_uncen = mean(between(
+        y_obs_new[y_obs_ci_new == 0], 
+        yhat_ll[y_obs_ci_new == 0], 
+        yhat_ul[y_obs_ci_new == 0]
+      )),
+      
+      # proper scoring rules
+      ELPD    = sum(lppd),
       ELPD_SE = sqrt(n() * var(lppd)),
-      CRPS    = mean(crps),          # continuously ranked probability scores
+      CRPS    = mean(crps),
       CRPS_SE = sd(crps) / sqrt(n())
-    ) 
+    )
 }
 
 #' @title compare_models

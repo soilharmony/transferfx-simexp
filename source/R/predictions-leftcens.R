@@ -46,12 +46,11 @@ lppd_crps_gamma_matrix <- function(draws, d) {
   N <- d$N_val
   D <- nrow(draws)
   
-  mu_mat <- t(as.matrix(select(draws, contains("mu_new"))))  # N x D
-  shape  <- draws$shape
-  ydraw_mat <- draws %>%
-    select(contains("y_new_rep")) %>%
-    as.matrix()
+  mu_mat    <- t(as.matrix(select(draws, contains("mu_new"))))    # N x D
+  ydraw_mat <- t(as.matrix(select(draws, contains("y_new_rep")))) # N x D
+  shape     <- draws$shape
   
+  # exact log pointwise predictive density
   log_lik_mat <- matrix(NA_real_, nrow = N, ncol = D)
   for (dd in 1:D) {
     rate_dd <- shape[dd] / mu_mat[, dd]
@@ -64,9 +63,29 @@ lppd_crps_gamma_matrix <- function(draws, d) {
     )
   }
   lppd_pointwise <- matrixStats::rowLogSumExps(log_lik_mat) - log(D)
+  
+  # censored continuous ranked probability score
+  ydraw_cens <- ydraw_mat
+  cen_idx <- which(d$y_obs_ci_val == 1)
+  if (length(cen_idx) > 0) {
+    ydraw_cens[cen_idx, ] <- pmax(ydraw_mat[cen_idx, , drop = FALSE],
+                                  d$y_obs_c_val[cen_idx])
+  }
+  
   crps <- -1 * scoringRules::crps_sample(
-    dat = t(ydraw_mat),
+    dat = ydraw_cens,
     y   = d$y_obs_c_val
   )
-  data.frame(uniqueid = seq_len(N), lppd = lppd_pointwise, crps = crps)
+  
+  # latent Bayesian R2 (Gelman et al. 2019) computed per draw
+  var_mu  <- apply(mu_mat, 2, var)
+  var_res <- apply(ydraw_mat - mu_mat, 2, var)
+  r2_bayes_mean <- mean(var_mu / (var_mu + var_res))
+  
+  data.frame(
+    uniqueid = seq_len(N),
+    lppd     = lppd_pointwise,
+    crps     = crps,
+    R2_bayes = rep(r2_bayes_mean, N)
+  )
 }
