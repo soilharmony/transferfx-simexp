@@ -22,13 +22,18 @@ cmdstanr::cmdstan_model(
 tar_option_set(
   controller = crew_controller_local(workers = 12, seconds_idle = 30),
   format = "qs",
-  garbage_collection = TRUE,
+  garbage_collection = 1L,
   # unload draws from RAM immediately after downstream summary:
   memory = "transient", 
   # workers write draws directly to disk (avoids bottlenecking main R process):
   storage = "worker",    
   # workers read draws directly from disk:
-  retrieval = "worker"      
+  retrieval = "worker",
+  # run fast file/data targets locally in main R process:
+  deployment = "main",
+  # the whole pipeline keeps going when an error is encountered:
+  # useful for errors in downstream light-weight targets (fix them later)
+  error = "continue"
 )
 
 tar_source(
@@ -85,58 +90,64 @@ list(
       refresh       = 0,
       batches       = 8,
       reps          = 2,
+      deployment    = "worker",
       stdout = R.utils::nullfile(),
       stderr = R.utils::nullfile()
     ),
     
     # get prediction summaries per model
     tar_target(
-      preds_gammareg_leftcens,
+      preds_gammaregleftcens,
       summarise_predictions(mcmc_gammareg_leftcens, mcmc_data),
-      pattern = map(mcmc_gammareg_leftcens, mcmc_data)
+      pattern = map(mcmc_gammareg_leftcens, mcmc_data),
+      deployment = "worker"
     ),
     tar_target(
-      preds_gammareg_knowncvmex_leftcens,
+      preds_gammaregknowncvmexleftcens,
       summarise_predictions(mcmc_gammareg_knowncvmex_leftcens, mcmc_data),
-      pattern = map(mcmc_gammareg_knowncvmex_leftcens, mcmc_data)
+      pattern = map(mcmc_gammareg_knowncvmex_leftcens, mcmc_data),
+      deployment = "worker"
     ),
     tar_target(
-      preds_gammareg_unknowncvmex_leftcens,
+      preds_gammaregunknowncvmexleftcens,
       summarise_predictions(mcmc_gammareg_unknowncvmex_leftcens, mcmc_data),
-      pattern = map(mcmc_gammareg_unknowncvmex_leftcens, mcmc_data)
+      pattern = map(mcmc_gammareg_unknowncvmex_leftcens, mcmc_data),
+      deployment = "worker"
     ),
     
     # evaluate predictions
     tar_target(
       predeval,
-      eval_preds_leftcens(preds_gammareg_leftcens,
-                          preds_gammareg_knowncvmex_leftcens,
-                          preds_gammareg_unknowncvmex_leftcens)
+      eval_preds_leftcens(preds_gammaregleftcens,
+                          preds_gammaregknowncvmexleftcens,
+                          preds_gammaregunknowncvmexleftcens),
+      deployment = "worker"
     ),
     
     # paired CRPS model comparison
     tar_target(
       predcompare,
-      compare_models(preds_gammareg_leftcens,
-                     preds_gammareg_knowncvmex_leftcens,
-                     preds_gammareg_unknowncvmex_leftcens)
+      compare_models(preds_gammaregleftcens,
+                     preds_gammaregknowncvmexleftcens,
+                     preds_gammaregunknowncvmexleftcens),
+      deployment = "worker"
     ),
     
     # MCMC-diagnostics
-    tar_target(mcmcdx_gammareg_leftcens,
+    tar_target(mcmcdx_gammaregleftcens,
                mcmc_dx(mcmc_gammareg_leftcens),
                pattern = map(mcmc_gammareg_leftcens)),
-    tar_target(mcmcdx_gammareg_knowncvmex_leftcens,
+    tar_target(mcmcdx_gammaregknowncvmexleftcens,
                mcmc_dx(mcmc_gammareg_knowncvmex_leftcens),
                pattern = map(mcmc_gammareg_knowncvmex_leftcens)),
-    tar_target(mcmcdx_gammareg_unknowncvmex_leftcens,
+    tar_target(mcmcdx_gammaregunknowncvmexleftcens,
                mcmc_dx(mcmc_gammareg_unknowncvmex_leftcens),
                pattern = map(mcmc_gammareg_unknowncvmex_leftcens)),
     tar_target(
       mcmcdx,
-      combine_mcmcdx(mcmcdx_gammareg_leftcens,
-                     mcmcdx_gammareg_knowncvmex_leftcens,
-                     mcmcdx_gammareg_unknowncvmex_leftcens)
+      combine_mcmcdx(mcmcdx_gammaregleftcens,
+                     mcmcdx_gammaregknowncvmexleftcens,
+                     mcmcdx_gammaregunknowncvmexleftcens)
     )
   ),
   
