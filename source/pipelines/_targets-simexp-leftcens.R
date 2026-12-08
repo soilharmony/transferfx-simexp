@@ -9,19 +9,41 @@ library(quarto)
 library(crew)
 
 # Pre-compile the models sequentially
-# cmdstanr::cmdstan_model(here("source/stan-leftcens/xxxxx.stan"))
+cmdstanr::cmdstan_model(
+  here("source/stan-leftcens/gammareg_leftcens.stan")
+)
+cmdstanr::cmdstan_model(
+  here("source/stan-leftcens/gammareg_knowncvmex_leftcens.stan")
+)
+cmdstanr::cmdstan_model(
+  here("source/stan-leftcens/gammareg_unknowncvmex_leftcens.stan")
+)
 
 tar_option_set(
-  controller = crew_controller_local(workers = 5)
+  controller = crew_controller_local(workers = 12, seconds_idle = 30),
+  format = "qs",
+  garbage_collection = 1L,
+  # unload draws from RAM immediately after downstream summary:
+  memory = "transient", 
+  # workers write draws directly to disk (avoids bottlenecking main R process):
+  storage = "worker",    
+  # workers read draws directly from disk:
+  retrieval = "worker",
+  # run fast file/data targets locally in main R process:
+  deployment = "main",
+  # the whole pipeline keeps going when an error is encountered:
+  # useful for errors in downstream light-weight targets (fix them later)
+  error = "continue"
 )
+
 tar_source(
   files = c(
-    # here("source/R/design-simexp-leftcens.R"),
-    here("source/R/simulate-data-leftcens.R")
-    # here("source/R/predictions-leftcens.R"),
-    # here("source/R/evaluate-predictions-leftcens.R"),
-    # here("source/R/mcmc_dx.R"),
-    # here("source/R/utils-leftcens.R")
+    here("source/R/design-simexp-leftcens.R"),
+    here("source/R/simulate-data-leftcens.R"),
+    here("source/R/predictions-leftcens.R"),
+    here("source/R/evaluate-predictions-leftcens.R"),
+    here("source/R/mcmc_dx.R"),
+    here("source/R/utils-leftcens.R")
   )
 )
 
@@ -43,48 +65,89 @@ list(
     tar_stan_mcmc_rep_draws(
       name       = mcmc,
       stan_files = c(
-        #here("source/stan-simplex/mvlinreg.stan")
+        here("source/stan-leftcens/gammareg_leftcens.stan"),
+        here("source/stan-leftcens/gammareg_knowncvmex_leftcens.stan"),
+        here("source/stan-leftcens/gammareg_unknowncvmex_leftcens.stan")
       ),
       data = sim_data_leftcens(
-
+        sample_size          = sample_size,
+        mu_x                 = mu_x,      
+        cv_x                 = cv_x, 
+        alpha                = alpha,
+        beta                 = beta,
+        cv_y                 = cv_y,
+        ratio_cvmex_cvx      = ratio_cvmex_cvx,
+        ratio_mey_mex        = ratio_mey_mex,
+        corr_error           = corr_error,
+        ratio_cvme_val_train = ratio_cvme_val_train,
+        quantile_lodx        = quantile_lodx,
+        ratio_lodyx          = ratio_lodyx
       ),
       seed          = 123,
-      chains        = 4, parallel_chains = 4,
+      chains        = 4, parallel_chains = 1,
       iter_warmup   = 1000,
       iter_sampling = 1000,
       refresh       = 0,
-      batches       = 5,
-      reps          = 3,
+      batches       = 8,
+      reps          = 2,
+      deployment    = "worker",
       stdout = R.utils::nullfile(),
       stderr = R.utils::nullfile()
     ),
     
     # get prediction summaries per model
     tar_target(
-      preds_mvlinreg,
-      summarise_predictions(mcmc_mvlinreg, mcmc_data),
-      pattern = map(mcmc_mvlinreg, mcmc_data)
+      preds_gammaregleftcens,
+      summarise_predictions(mcmc_gammareg_leftcens, mcmc_data),
+      pattern = map(mcmc_gammareg_leftcens, mcmc_data),
+      deployment = "worker"
+    ),
+    tar_target(
+      preds_gammaregknowncvmexleftcens,
+      summarise_predictions(mcmc_gammareg_knowncvmex_leftcens, mcmc_data),
+      pattern = map(mcmc_gammareg_knowncvmex_leftcens, mcmc_data),
+      deployment = "worker"
+    ),
+    tar_target(
+      preds_gammaregunknowncvmexleftcens,
+      summarise_predictions(mcmc_gammareg_unknowncvmex_leftcens, mcmc_data),
+      pattern = map(mcmc_gammareg_unknowncvmex_leftcens, mcmc_data),
+      deployment = "worker"
     ),
     
     # evaluate predictions
     tar_target(
       predeval,
-      eval_preds_simplex(preds_mvlinreg)
+      eval_preds_leftcens(preds_gammaregleftcens,
+                          preds_gammaregknowncvmexleftcens,
+                          preds_gammaregunknowncvmexleftcens),
+      deployment = "worker"
     ),
     
     # paired CRPS model comparison
     tar_target(
       predcompare,
-      compare_models(preds_mvlinreg)
+      compare_models(preds_gammaregleftcens,
+                     preds_gammaregknowncvmexleftcens,
+                     preds_gammaregunknowncvmexleftcens),
+      deployment = "worker"
     ),
     
     # MCMC-diagnostics
-    tar_target(mcmcdx_mvlinreg,
-               mcmc_dx_simplex(mcmc_mvlinreg),
-               pattern = map(mcmc_mvlinreg)),
+    tar_target(mcmcdx_gammaregleftcens,
+               mcmc_dx(mcmc_gammareg_leftcens),
+               pattern = map(mcmc_gammareg_leftcens)),
+    tar_target(mcmcdx_gammaregknowncvmexleftcens,
+               mcmc_dx(mcmc_gammareg_knowncvmex_leftcens),
+               pattern = map(mcmc_gammareg_knowncvmex_leftcens)),
+    tar_target(mcmcdx_gammaregunknowncvmexleftcens,
+               mcmc_dx(mcmc_gammareg_unknowncvmex_leftcens),
+               pattern = map(mcmc_gammareg_unknowncvmex_leftcens)),
     tar_target(
       mcmcdx,
-      combine_mcmcdx(mcmcdx_mvlinreg)
+      combine_mcmcdx(mcmcdx_gammaregleftcens,
+                     mcmcdx_gammaregknowncvmexleftcens,
+                     mcmcdx_gammaregunknowncvmexleftcens)
     )
   ),
   
@@ -92,17 +155,17 @@ list(
   tar_combine(
     predeval_summary,
     mapped[["predeval"]],
-    command = bind_rows(!!!.x, .id = "scenario") %>% tidy_scenario_simplex()
+    command = bind_rows(!!!.x, .id = "scenario") %>% tidy_scenario_leftcens()
   ),
   tar_combine(
     predcompare_summary,
     mapped[["predcompare"]],
-    command = bind_rows(!!!.x, .id = "scenario") %>% tidy_scenario_simplex()
+    command = bind_rows(!!!.x, .id = "scenario") %>% tidy_scenario_leftcens()
   ),
   tar_combine(
     mcmcdx_summary,
     mapped[["mcmcdx"]],
-    command = bind_rows(!!!.x, .id = "scenario") %>% tidy_scenario_simplex()
+    command = bind_rows(!!!.x, .id = "scenario") %>% tidy_scenario_leftcens()
   ),
   
   # render a quarto report of the experiment

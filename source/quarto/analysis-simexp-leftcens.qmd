@@ -19,26 +19,34 @@ library(tarchetypes)
 library(here)
 
 # set the _target store library of the project (for interactive use)
-prj_store <- here("pipelines/store-simexp-leftcens")
-# tar_load(predeval_summary, store = prj_store)
-# tar_load(predcompare_summary, store = prj_store)
-# tar_load(mcmcdx_summary, store = prj_store)
-# nrep <- length(unique(predeval_summary$.rep)) 
+prj_store <- here("source/pipelines/store-simexp-leftcens")
+tar_load(predeval_summary, store = prj_store)
+tar_load(predcompare_summary, store = prj_store)
+tar_load(mcmcdx_summary, store = prj_store)
+nrep <- length(unique(predeval_summary$.rep))
 ```
+
+<br>
+
+## Field sampling design
+
+We assume the data come from a double-double sampling design, i.e. we consider only 1 component for the measurement error (lab error).
 
 <br>
 
 ## Design of the experiment
 
-The data generating mechanism is designed completely similar as in the experiment with gamma-distributed data. 
-Two additional parameters are introduced: the limits of detection (LoD) for the non-reference method ($L_x$, expressed as a quantile of the latent variable from which we simulate) and the ratio between the limits of detection of the reference and non-reference method ($L_y = r_{LoD}\times L_x$, default ratio equal to 1).
+The data generating mechanism is designed completely similar as in the experiment with gamma-distributed data (not replicated here). 
+Two additional parameters are introduced: the limits of detection (LoD) for the non-reference method ($L_x$, expressed as a $p$-quantile of the latent variable from which we simulate) and the ratio between the limits of detection of the reference and non-reference method ($L_y = r_{LoD}\times L_x$, default ratio equal to 1).
 
-If the observed data (after addition of measurement error) fall below the LoD then they are censored and we observe the tuple $\tilde{x}_{\text{obs},i} = max(x_{\text{obs},i}, L_x), \delta^x_i = I(x_{\text{obs},i} \leq L_x)$ (0 for uncensored observations, 1 for censored). We observe the same tuple for the reference method: $\tilde{y}_{\text{obs},i}, \delta^y_i$.
+If the observed data (after addition of measurement error) fall below the LoD then they are censored and we observe the tuple $\tilde{x}_{\text{obs},i} = \max(x_{\text{obs},i}, L_x), \delta^x_i = I(x_{\text{obs},i} \leq L_x)$ (0 for uncensored observations, 1 for censored). 
+We observe the same tuple for the reference method: $\tilde{y}_{\text{obs},i}, \delta^y_i$.
+In all generality, either or both $X$ and $Y$ can be censored or non-censored.
 
-An example dataset is shown below (on the log-scale). For the observations that fall below the LoD on either the $x$- or $y$-axis we don't get to see the actual value and we use them only for visualization purpose here.
+An example dataset is shown in @fig-example (on the log-scale). For the observations that fall below the LoD on either the $x$- or $y$-axis we don't get to see the actual value and we use them only for visualization purpose here.
 
 ```{r}
-#| label: example 
+#| label: fig-example 
 #| fig-cap: Example of left-censored soil descriptor (censoring in outcome and predictor).
 
 source(here("source/R/simulate-data-leftcens.R"))
@@ -56,79 +64,480 @@ data_df   <- tibble(
   y_obs_ci = data_list$y_obs_ci
 )
 
-lod <- data_list$lodx
+lodx <- data_list$lodx
+lody <- data_list$lody
 
-p <- ggplot(data_df, aes(x_obs, y_obs, color = interaction(x_obs_ci, y_obs_ci))) +
+p <- data_df |>
+  ggplot(aes(x_obs, y_obs, color = interaction(x_obs_ci, y_obs_ci))) +
   geom_point() +
   scale_x_log10() +
   scale_y_log10() +
-  geom_hline(yintercept = lod, lty = 2) +
-  geom_vline(xintercept = lod, lty = 2) +
+  geom_hline(yintercept = lody, lty = 2) +
+  geom_vline(xintercept = lodx, lty = 2) +
   theme_bw() +
   theme(legend.position = "inside",
         legend.position.inside = c(.8, .3)) +
-  labs(x = "reference method", y = "non-reference method",
+  labs(x = "non-reference method", y = "reference method",
        color = "left-censoring:\npredictor.outcome")
 ggExtra::ggMarginal(p)
 ```
 
+The following values of each parameter are examined. One parameter is varied at a time while the others are kept at the default value (first value indicated). This gives a total of 34 scenario's: each scenario is replicated `r nrep` times.
+
+| Parameter              | Values                                   |
+|------------------------|------------------------------------------|
+|$N$                     |200, 100, 500                             |
+|$\mu_x$                 |1                                         |
+|$\text{CV}_X$           |.5                                        |
+|$\alpha$                |0, -0.5, 0.5                              |
+|$\beta$                 |1, 0.7, 0.3                               |
+|$\text{CV}_{Y|X}$       |0.05, 0.01, 0.1, 0.2                      |
+|$\tau_x$                |0.05, 0.01, 0.1, 0.2                      |
+|$\tau_{xy}$             |1, 0.9, 1.1                               |
+|$\rho$                  |0, 0.5, 0.9                               |
+|$\tau_u$, $\tau_v$      |1, 0.8, 1.2, 1.5                          |
+|$p$-quantile $L_x$      |0.1, 0.05, 0.01, 0.2                      |
+|$r_{LoD}$               |1, 0.8, 1.2                               |
+
+: Table: Parameter values for the scenario's of the experiment. The default value is the first in each list.
+
+<br>
+
+## Description of the models
+
+We fit the following 3 Bayesian models on each dataset. The models are fitted with the `cmdstanr` package inside a `stantargets` pipeline.
+
+### Gamma GLM for left-censored outcome/predictor
+
+The standard approach for left-censored data is to integrate out the distribution by use of the CDF.
+Another approach with imputation of censored data is however much faster to evaluate as it works with the PDF and is what we apply therefore.
+To impute the values of the censored predictor we need to assume a marginal distribution for the predictor variable which we take as Gamma and we define a prior on its mean and CV.
+Likewise, the censored outcome variable needs to be imputed from a Gamma distribution and we define a prior on the regression coefficients which define its mean and the shape parameter of the residuals.
+
+$$
+\begin{aligned}
+&\text{priors} \\
+\beta_0 &\sim \mathcal{N}(0, 2^2) \\
+\beta_1 &\sim \mathcal{N}^+(1, 0.5^2) \\
+\alpha &\sim \log\mathcal{N}(0, 1) \\
+\mu_X &\sim \log\mathcal{N}(0, 2) \\
+\text{CV}_X &\sim \log\mathcal{N}(0, 1) \\
+&\text{imputation of left-censored predictor} \\
+\alpha_X &= \text{CV}_X^{-2} \\
+x_{\text{obs},i}^* &= \left\{ 
+  \begin{array}{ c l }
+    x_{\text{obs},i} & \quad \textrm{if } \delta_i^x = 0 \\
+    \sim \mathcal{U}(0, L_{x_i}) & \quad \textrm{otherwise}
+  \end{array}
+\right. \\
+x_{\text{obs},i}^* &\sim \mathcal{G}\left(\alpha_X, \frac{\alpha_X}{\mu_X}\right) \\
+&\text{left-censored outcome model} \\
+\mu_i &= \exp(\beta_0 + \beta_1 \log(x_{\text{obs},i}^*)) \\
+y_{\text{obs},i}^* &= \left\{ 
+  \begin{array}{ c l }
+    y_{\text{obs},i} & \quad \textrm{if } \delta_i^y = 0 \\
+    \sim \mathcal{U}(0, L_{y_i}) & \quad \textrm{otherwise}
+  \end{array}
+\right. \\
+y_{\text{obs},i}^* &\sim \mathcal{G}(\alpha, \alpha/\mu_i)
+\end{aligned}
+$$
+
+This model therefore defines latent variables only for the censored observations.
+In the next model, the same strategy will be followed, except that we there define latent variables for all observations, regarding of censoring.
+
+### Gamma EIV-model for left-censored outcome/predictor (known CV of the measurement error)
+
+In this model we explicitly assume there is measurement error on the predictor and try to take this into account in the model.
+This means that all observations contain measurement error and the censoring is applied on the noisy data: this means that a censored observation may have a latent error-free value above the LoD and that a non-censored observation may have a latent error-free value below the LoD.
+We assume we have knowledge of the true value of the CV of the Gamma-distributed measurement errors $\textrm{CV}_U$.
+
+$$
+\begin{aligned}
+&\text{priors} \\
+\beta_0 &\sim \mathcal{N}(0, 2^2) \\
+\beta_1 &\sim \mathcal{N}^+(1, 0.5^2) \\
+\alpha &\sim \log\mathcal{N}(0, 1) \\
+\mu_X &\sim \log\mathcal{N}(0, 2) \\
+\text{CV}_X &\sim \log\mathcal{N}(0, 1) \\
+&\text{imputation of left-censored predictor} \\
+x_{\text{obs},i}^* &= \left\{ 
+  \begin{array}{ c l }
+    x_{\text{obs},i} & \quad \textrm{if } \delta_i^x = 0 \\
+    \sim \mathcal{U}(0, L_{x_i}) & \quad \textrm{otherwise}
+  \end{array}
+\right. \\
+&\text{measurement error model} \\
+\alpha_U &= \text{CV}_U^{-2} \\
+\alpha_X &= \text{CV}_X^{-2} \\
+x_{\text{true},i} &\sim \mathcal{G}\left(\alpha_X, \frac{\alpha_X}{\mu_X}\right) \\
+x_{\text{obs},i}^* &\sim \mathcal{G}\left(\alpha_U, \frac{\alpha_U}{x_{\text{true},i}}\right) \\
+&\text{left-censored outcome model} \\
+\mu_i &= \exp(\beta_0 + \beta_1 \log(x_{\text{obs},i}^*)) \\
+y_{\text{obs},i}^* &= \left\{ 
+  \begin{array}{ c l }
+    y_{\text{obs},i} & \quad \textrm{if } \delta_i^y = 0 \\
+    \sim \mathcal{U}(0, L_{y_i}) & \quad \textrm{otherwise}
+  \end{array}
+\right. \\
+y_{\text{obs},i}^* &\sim \mathcal{G}(\alpha, \alpha/\mu_i)
+\end{aligned}
+$$
+
+### Gamma EIV-model for left-censored outcome/predictor (prior on the CV of the measurement error)
+
+The same logic is followed as in the above model, except that we now put a prior distribution on the unknown CV of the measurement error ($\text{CV}_U \sim \log\mathcal{N}(0, 1)$) and we need to estimate it from the data.
+
+<br>
+
+## Evaluation of the models
+
+We use the following metrics to evaluate the performance of the models in the validation datasets ($N$ = 1000 per replicate). 
+The posterior predictive mean is used as point estimate for a prediction ($\hat{y}_i$) and posterior predictive quantiles for prediction intervals $\left(\hat{y}^{.025}_i, \hat{y}^{.975}_i\right)$.
+
+Prediction metrics for left-censored data are more difficult to interpret.
+The mean prediction error (MPE) is biased negatively because the expected value of $\hat{y}_i$ for censored observations is by definition lower than the observed value which is at the LoD.
+Tobit-style clamping of predictions is performed by censoring the posterior predictive draws for censored observations before summarizing them.
+We show the usual metrics below (MPE, MAE, RMSE, $R^2$, SDPE, PICP) but note their limitations, even after Tobit-style clamping. 
+The metric which generalized most consistently towards left-censored data is the ELPD which we define below for left-censored data.
+
+$$
+\begin{aligned}
+p(y_i|\theta^s) &= \left\{ 
+  \begin{array}{ c l }
+    \textrm{Gamma-PDF}(y_i; \theta^s) & \quad \textrm{if } \delta_i^y = 0 \\
+    \textrm{Gamma-CDF}(y_i; \theta^s) & \quad \textrm{otherwise}
+  \end{array}
+\right. \\
+\text{ELPD} &= \sum_{i=1}^N\log\left(\frac{1}{S}\sum_{s=1}^Sp(y_i|\theta^s) \right) 
+\end{aligned}
+$$
+
+<br>
+
+## Results
+
+The following figures display the results of the simulation experiment.
+
+### Point estimate predictions
+
+```{r}
+# point-estimate (prediction interval) metrics
+display_results <- function(paramname) {
+  predeval_summary %>% 
+    filter(scenario_param == paramname) %>%
+    pivot_longer(
+      c(PICP, MAE, MPE, RMSE, R2, SDPE), 
+      names_to = "metric", values_to = "value"
+    ) %>%
+    mutate(
+      metric = factor(metric, c("MPE","MAE","RMSE","R2","SDPE","PICP"),
+                      c("MPE","MAE","RMSE","R²","SDPE","PICP")),
+      model = factor(model, c("gammaregleftcens",
+                              "gammaregknowncvmexleftcens",
+                              "gammaregunknowncvmexleftcens"),
+                     c("Gamma GLM", "Gamma EIV\n(known CV)",
+                       "Gamma EIV\n(prior on CV)"))
+    ) %>%
+    ggplot(aes(factor(scenario_value), value, colour = model)) +
+    facet_wrap(~ metric, scales = "free_y") +
+    geom_boxplot() +
+    geom_point(position = position_jitterdodge(.1, 0)) +
+    labs(x = "", y = "", color = "Models") +
+    theme_minimal() +
+    theme(strip.text = element_text(face = "bold"),
+          legend.position = "bottom")
+}
+```
+
+```{r}
+#| label: fig-samplesize
+#| fig-cap: "Sample size of the calibration (training) dataset"
+display_results("Nsample") +
+  labs(x = "sample size")
+```
+
+```{r}
+#| label: fig-taux
+#| fig-cap: "Ratio between CV of the measurement error and the sampling CV"
+display_results("Taux") +
+  labs(x = expression(CV[u]/CV[x]))
+```
+
+```{r}
+#| label: fig-tauxy
+#| fig-cap: "Ratio between CVs of the measurement error in y and x"
+display_results("Tauxy") +
+  labs(x = expression(CV[v]/CV[u]))
+```
+
+```{r}
+#| label: fig-corrme
+#| fig-cap: "Correlation between the measurement errors in y and x"
+display_results("CorrME") +
+  labs(x = expression(rho))
+```
+
+```{r}
+#| label: fig-sigmay
+#| fig-cap: "Equation error between the latent measurement methods"
+display_results("CVy") +
+  labs(x = expression(CV[yx]))
+```
+
+```{r}
+#| label: fig-alpha
+#| fig-cap: "Intercept of the linear relation between latent measurement methods (log-scale)"
+display_results("Alpha") +
+  labs(x = expression(alpha))
+```
+
+```{r}
+#| label: fig-beta
+#| fig-cap: "Slope of the linear relation between latent measurement methods (log-scale)"
+display_results("Beta") +
+  labs(x = expression(beta))
+```
+
+```{r}
+#| label: fig-ratiosdme
+#| fig-cap: "Ratio between CV of the measurement error in the validation vs. calibration dataset"
+display_results("RatioCVme") +
+  labs(x = expression(CV[uv]/CV[uc]))
+```
+
+```{r}
+#| label: fig-lodx
+#| fig-cap: "Limit of detection for the non-reference method."
+display_results("QuantileLODx") +
+  labs(x = "LoD (p-quantile of latent X)")
+```
+
+```{r}
+#| label: fig-ratiolodxy
+#| fig-cap: "Ratio between the LoD of Y vs. X"
+display_results("RatioLODxy") +
+  labs(x = expression(L[y] / L[x]))
+```
+
+```{r}
+#| label: fig-RMSEcircle
+#| fig-cap: "MPE vs. SDPE: all points on the circles have the same RMSE (MSE² = bias² + variance). Results are aggregated over all scenario's."
+
+predeval_summary %>%
+  mutate(
+    model = factor(model, c("gammaregleftcens",
+                              "gammaregknowncvmexleftcens",
+                              "gammaregunknowncvmexleftcens"),
+                     c("Gamma GLM", "Gamma EIV\n(known CV)",
+                       "Gamma EIV\n(prior on CV)"))
+  ) %>%
+  ggplot(aes(SDPE, MPE, color = model)) +
+  geom_point(alpha = .3) +
+  ggforce::geom_circle(inherit.aes = F, aes(x0=0, y0=0, r=.05)) +
+  ggforce::geom_circle(inherit.aes = F, aes(x0=0, y0=0, r=.10)) +
+  ggforce::geom_circle(inherit.aes = F, aes(x0=0, y0=0, r=.20)) +
+  coord_fixed(xlim = c(0, NA),
+              ylim = c(1.1*min(predeval_summary$MPE),
+                       1.1*max(predeval_summary$MPE))) +
+  geom_vline(xintercept = 0, lty = 2) +
+  geom_hline(yintercept = 0, lty = 2) +
+  theme_minimal() +
+  theme(legend.position = "bottom")
+```
+
+### Distributional metrics
+
+The figures below show only ELPD.
+We verified that outcomes based on CRPS model comparison were very similar.
+Instead of showing the ELPS values and SE's, we focus on the model comparison. 
+The graphs show the number of times each model is selected as the best model for each pairwise comparison and whether the comparison was statistically significant or not (1.96 * SE < or > 0).
+The values on the x-axis are the values from each of the examined scenario parameters.
+
+```{r}
+# distributional prediction metrics
+display_results2 <- function(paramname) {
+  spc <- data.frame(
+    .name  = c("elpd_diff", "se_elpd_diff", "crps_diff", "se_crps_diff"),
+    .value = c("estimate", "se", "estimate", "se"),
+    metric = c("elpd","elpd","crps","crps")
+  )
+  predcompare_summary %>% 
+    filter(scenario_param == paramname) %>%
+    mutate(comparison = paste0(model_a, " - ", model_b)) %>%
+    pivot_longer_spec(spc) %>%
+    ggplot(aes(factor(scenario_value), estimate, colour = comparison,
+               ymin = estimate - 1.96*se, ymax = estimate + 1.96*se)) +
+    facet_wrap(~ metric, scales = "free_y") +
+    geom_point(position = position_jitter(.2, seed = 0)) +
+    geom_errorbar(width = 0, position = position_jitter(.2, seed = 0)) +
+    geom_hline(yintercept = 0, lty = 2) +
+    labs(x = "", y = paste0("delta (95% CI)"), 
+         color = "Model comparison") +
+    theme_minimal() +
+    theme(legend.position = "bottom")
+}
+
+# alternative visualization
+display_results3 <- function(paramname) {
+  spc <- data.frame(
+    .name  = c("elpd_diff", "se_elpd_diff", "crps_diff", "se_crps_diff"),
+    .value = c("estimate", "se", "estimate", "se"),
+    metric = c("elpd","elpd","crps","crps")
+  )
+  predcompare_summary %>% 
+    filter(scenario_param == paramname) %>%
+    pivot_longer_spec(spc) %>%
+    filter(
+      # focus only on ELPD, anyway very strongly correlated with CRPS
+      metric == "elpd" 
+    ) %>%
+    mutate(
+      model_a = factor(model_a, c("gammaregleftcens",
+                              "gammaregknowncvmexleftcens",
+                              "gammaregunknowncvmexleftcens"),
+                     c("Gamma GLM", "Gamma EIV\n(known CV)",
+                       "Gamma EIV\n(prior on CV)")),
+      model_b = factor(model_b, c("gammaregleftcens",
+                              "gammaregknowncvmexleftcens",
+                              "gammaregunknowncvmexleftcens"),
+                     c("Gamma GLM", "Gamma EIV\n(known CV)",
+                       "Gamma EIV\n(prior on CV)")),
+      winner = case_when(
+        estimate > 0 ~ model_a,
+        estimate < 0 ~ model_b,
+      ),
+      significant = case_when(
+        estimate - 1.96*se > 0 ~ TRUE,
+        estimate + 1.96*se < 0 ~ TRUE,
+        TRUE                   ~ FALSE
+      )
+    ) %>%
+    summarise(
+      .by = c(scenario_value, model_a, model_b, winner, significant), 
+      N = n()
+    ) %>%
+    ggplot(aes(scenario_value, N, fill = winner, alpha = significant)) +
+    facet_grid(model_a ~ model_b) +
+    geom_bar(stat = "identity") + 
+    scale_alpha_manual(values = c(.4, 1)) +
+    labs(x = "", y = "count",  fill = "best model") +
+    theme_minimal() +
+    theme(axis.text.x = element_text(angle = 45, hjust = 1))
+}
+```
 
 
 ```{r}
-
-mod <- cmdstanr::cmdstan_model(
-  here("source/stan-leftcens/gammareg-leftcens.stan")
-)
-
-fit <- mod$sample(
-  data = data_list,
-  chains = 4,
-  parallel_chains = 4
-)
-
-draws <- fit$draws(
-  variables = c("mu_x", "cv_x", "beta0", "beta1", "shape")
-) |> posterior::as_draws_df()
-
-pairs(draws[, 1:5])
-
-ppred_draws <- fit$draws() |> 
-  posterior::as_draws_df() |> 
-  select(contains("y_new_rep"))
-
-spc <- tibble(
-  .name  = c(
-    paste0("y_new_rep[",1:1000,"]_est"),
-    paste0("y_new_rep[",1:1000,"]_ll"),
-    paste0("y_new_rep[",1:1000,"]_ul")
-  ),
-  .value = c(rep(c("est","ll","ul"), each = 1000)),
-  id = rep(1:1000, 3)
-)
-
-prediction_summary <- ppred_draws |> 
-  summarise(
-    across(
-      everything(), 
-      list(est = mean, ll = ~quantile(.x, .025), ul = ~quantile(.x, .975))  
-    )
-  ) |> 
-  pivot_longer_spec(spc) |> 
-  cbind(yobs = data_list$y_obs_c_val)
-
-set.seed(1)
-prediction_summary |> 
-  slice_sample(n = 50) |> 
-  ggplot(aes(yobs, est, ymin=ll, ymax=ul)) +
-  geom_point() +
-  geom_errorbar() +
-  scale_x_log10() +
-  scale_y_log10() +
-  geom_abline(intercept = 0, slope = 1, lty = 2) +
-  geom_hline(yintercept = lod, lty = 2) +
-  geom_vline(xintercept = lod, lty = 2)
-
+#| label: fig-samplesize2
+#| fig-cap: "Sample size of the calibration (training) dataset"
+display_results3("Nsample") +
+  labs(x = "sample size")
 ```
+
+```{r}
+#| label: fig-taux2
+#| fig-cap: "Ratio between CV of the measurement error and the sampling CV"
+display_results3("Taux") +
+  labs(x = expression(CV[u]/CV[x]))
+```
+
+```{r}
+#| label: fig-tauxy2
+#| fig-cap: "Ratio between CVs of the measurement error in y and x"
+display_results3("Tauxy") +
+  labs(x = expression(CV[v]/CV[u]))
+```
+
+```{r}
+#| label: fig-corrme2
+#| fig-cap: "Correlation between the measurement errors in y and x"
+display_results3("CorrME") +
+  labs(x = expression(rho))
+```
+
+```{r}
+#| label: fig-sigmay2
+#| fig-cap: "Equation error between the latent measurement methods"
+display_results3("CVy") +
+  labs(x = expression(CV[yx]))
+```
+
+```{r}
+#| label: fig-alpha2
+#| fig-cap: "Intercept of the linear relation between latent measurement methods (log-scale)"
+display_results3("Alpha") +
+  labs(x = expression(alpha))
+```
+
+```{r}
+#| label: fig-beta2
+#| fig-cap: "Slope of the linear relation between latent measurement methods (log-scale)"
+display_results3("Beta") +
+  labs(x = expression(beta))
+```
+
+```{r}
+#| label: fig-ratiosdme2
+#| fig-cap: "Ratio between CV of the measurement error in the validation vs. calibration dataset"
+display_results3("RatioCVme") +
+  labs(x = expression(CV[uv]/CV[uc]))
+```
+
+```{r}
+#| label: fig-lodx2
+#| fig-cap: "Limit of detection for the non-reference method."
+display_results3("QuantileLODx") +
+  labs(x = "LoD (p-quantile of latent X)")
+```
+
+```{r}
+#| label: fig-ratiolodxy2
+#| fig-cap: "Ratio between the LoD of Y vs. X"
+display_results3("RatioLODxy") +
+  labs(x = expression(L[y] / L[x]))
+```
+
+<br>
+
+## Model diagnostics: MCMC $\hat{R}$
+
+The following figures display the $\hat{R}$ statistic of the MCMC for each of the model parameters. 
+The red dashed lines are at 1.00 and 1.01. 
+The boxplots are aggregated across scenario's because the values were similar in each of them. 
+The Gamma-GLM and Gamma-EIV model with known CV of the measurement error behave overall quite okay, with a few exceptions of too large $\hat{R}$.
+The Gamma-EIV model with a prior on the measurement error CV is difficult to fit (similar to other DGM's) because it is over-parameterized for the available data. 
+
+```{r, echo = F, warning = F}
+#| label: fig-MCMCdx
+#| fig-cap: "R-hat for MCMC diagnostics"
+mcmcdx_summary %>%
+  select(
+    c(.rep, model, beta0, beta1, 
+      shape, mu_x, cv_x, shape_mex, shape_x)
+  ) %>%
+  pivot_longer(-c(.rep, model), 
+               names_to = "parameter", values_to = "Rhat") %>%
+  filter(!is.na(Rhat)) %>%
+  mutate(
+    model = factor(model, c("gammaregleftcens",
+                            "gammaregknowncvmexleftcens",
+                            "gammaregunknowncvmexleftcens"),
+                   c("Gamma GLM", "Gamma EIV\n(known CV)",
+                     "Gamma EIV\n(prior on CV)")),
+  ) %>%
+  ggplot(aes(Rhat, parameter)) +
+  facet_wrap(~ model, scales = "free_x") +
+  geom_boxplot() +
+  geom_vline(xintercept = c(1.00, 1.01), lty = 2, color = "red") +
+  theme_minimal()
+```
+
+<br>
+
+## Conclusions
+
+...
 
 
 
