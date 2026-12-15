@@ -105,7 +105,27 @@ The following values of each parameter are examined. One parameter is varied at 
 
 ## Description of the models
 
-We fit the following 3 Bayesian models on each dataset. The models are fitted with the `cmdstanr` package inside a `stantargets` pipeline.
+We fit the following 4 Bayesian models on each dataset. The models are fitted with the `cmdstanr` package inside a `stantargets` pipeline.
+
+### Gamma GLM
+
+We include this model only for demonstration purposes but it is not statistically sound to use.
+People often "impute" observations that are left-censored as $L/2$ (midpoint between 0 and the limit of detection) and then use common regression models.
+
+$$
+\begin{aligned}
+&\text{"imputation"} \\
+x_{\text{obs},i}^* &= x_{\text{obs},i}I(\delta_i^x = 0) + \frac{L_{x_i}}{2} I(\delta_i^x = 1) \\
+y_{\text{obs},i}^* &= y_{\text{obs},i}I(\delta_i^y = 0) + \frac{L_{y_i}}{2} I(\delta_i^y = 1) \\
+&\text{priors} \\
+\beta_0 &\sim \mathcal{N}(0, 2^2) \\
+\beta_1 &\sim \mathcal{N}^+(1, 0.5^2) \\
+\alpha &\sim \log\mathcal{N}(0, 1) \\
+&\text{Gamma-GLM} \\
+\mu_i &= \exp(\beta_0 + \beta_1 \log(x_{\text{obs},i}^*)) \\
+y_{\text{obs},i}^* &\sim \mathcal{G}\left(\alpha, \frac{\alpha}{\mu_i}\right)
+\end{aligned}
+$$
 
 ### Gamma GLM for left-censored outcome/predictor
 
@@ -144,11 +164,11 @@ y_{\text{obs},i}^* &\sim \mathcal{G}(\alpha, \alpha/\mu_i)
 $$
 
 This model therefore defines latent variables only for the censored observations.
-In the next model, the same strategy will be followed, except that we there define latent variables for all observations, regarding of censoring.
+In the next model, the same strategy will be followed, except that we define latent variables for all observations, regardless of censoring.
 
 ### Gamma EIV-model for left-censored outcome/predictor (known CV of the measurement error)
 
-In this model we explicitly assume there is measurement error on the predictor and try to take this into account in the model.
+In this model we explicitly assume there is measurement error on the predictor and take this into account in the model.
 This means that all observations contain measurement error and the censoring is applied on the noisy data: this means that a censored observation may have a latent error-free value above the LoD and that a non-censored observation may have a latent error-free value below the LoD.
 We assume we have knowledge of the true value of the CV of the Gamma-distributed measurement errors $\textrm{CV}_U$.
 
@@ -198,7 +218,7 @@ The posterior predictive mean is used as point estimate for a prediction ($\hat{
 Prediction metrics for left-censored data are more difficult to interpret.
 The mean prediction error (MPE) is biased negatively because the expected value of $\hat{y}_i$ for censored observations is by definition lower than the observed value which is at the LoD.
 Tobit-style clamping of predictions is performed by censoring the posterior predictive draws for censored observations before summarizing them.
-We show the usual metrics below (MPE, MAE, RMSE, $R^2$, SDPE, PICP) but note their limitations, even after Tobit-style clamping. 
+We use the usual metrics below (MPE, MAE, RMSE, $R^2$, SDPE, PICP, CRPS) but note their limitations, even after Tobit-style clamping. 
 The metric which generalized most consistently towards left-censored data is the ELPD which we define below for left-censored data.
 
 $$
@@ -350,7 +370,7 @@ predeval_summary %>%
 
 The figures below show only ELPD.
 We verified that outcomes based on CRPS model comparison were very similar.
-Instead of showing the ELPS values and SE's, we focus on the model comparison. 
+Instead of showing the ELPD values and SE's, we focus on the model comparison. 
 The graphs show the number of times each model is selected as the best model for each pairwise comparison and whether the comparison was statistically significant or not (1.96 * SE < or > 0).
 The values on the x-axis are the values from each of the examined scenario parameters.
 
