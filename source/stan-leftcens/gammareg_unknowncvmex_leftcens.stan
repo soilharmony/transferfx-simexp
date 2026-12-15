@@ -1,6 +1,6 @@
-// gammareg-knowncvmex-leftcens.stan
+// gammareg-unknowncvmex-leftcens.stan
 // STAN model for TF on left-censored gamma-distributed soil descriptors with 
-// known coefficient of variation of the measurement error
+// unknown coefficient of variation of the measurement error
 // with help from Gemini
 
 data {
@@ -127,7 +127,7 @@ model {
   cv_x ~ lognormal(0, 1);
   
   // prior on gamma-GLM parameters
-  beta0 ~ normal(0, 10);
+  beta0 ~ normal(0, 2);
   beta1 ~ normal(1, .5);
   shape ~ lognormal(0, 1);
   
