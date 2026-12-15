@@ -10,6 +10,9 @@ library(crew)
 
 # Pre-compile the models sequentially
 cmdstanr::cmdstan_model(
+  here("source/stan-leftcens/gammareg_nocens.stan")
+)
+cmdstanr::cmdstan_model(
   here("source/stan-leftcens/gammareg_leftcens.stan")
 )
 cmdstanr::cmdstan_model(
@@ -65,6 +68,7 @@ list(
     tar_stan_mcmc_rep_draws(
       name       = mcmc,
       stan_files = c(
+        here("source/stan-leftcens/gammareg_nocens.stan"),
         here("source/stan-leftcens/gammareg_leftcens.stan"),
         here("source/stan-leftcens/gammareg_knowncvmex_leftcens.stan"),
         here("source/stan-leftcens/gammareg_unknowncvmex_leftcens.stan")
@@ -97,6 +101,12 @@ list(
     
     # get prediction summaries per model
     tar_target(
+      preds_gammaregnocens,
+      summarise_predictions(mcmc_gammareg_nocens, mcmc_data),
+      pattern = map(mcmc_gammareg_nocens, mcmc_data),
+      deployment = "worker"
+    ),
+    tar_target(
       preds_gammaregleftcens,
       summarise_predictions(mcmc_gammareg_leftcens, mcmc_data),
       pattern = map(mcmc_gammareg_leftcens, mcmc_data),
@@ -118,7 +128,8 @@ list(
     # evaluate predictions
     tar_target(
       predeval,
-      eval_preds_leftcens(preds_gammaregleftcens,
+      eval_preds_leftcens(preds_gammaregnocens,
+                          preds_gammaregleftcens,
                           preds_gammaregknowncvmexleftcens,
                           preds_gammaregunknowncvmexleftcens),
       deployment = "worker"
@@ -127,13 +138,17 @@ list(
     # paired CRPS model comparison
     tar_target(
       predcompare,
-      compare_models(preds_gammaregleftcens,
+      compare_models(preds_gammaregnocens,
+                     preds_gammaregleftcens,
                      preds_gammaregknowncvmexleftcens,
                      preds_gammaregunknowncvmexleftcens),
       deployment = "worker"
     ),
     
     # MCMC-diagnostics
+    tar_target(mcmcdx_gammaregnocens,
+               mcmc_dx(mcmc_gammareg_nocens),
+               pattern = map(mcmc_gammareg_nocens)),
     tar_target(mcmcdx_gammaregleftcens,
                mcmc_dx(mcmc_gammareg_leftcens),
                pattern = map(mcmc_gammareg_leftcens)),
@@ -145,7 +160,8 @@ list(
                pattern = map(mcmc_gammareg_unknowncvmex_leftcens)),
     tar_target(
       mcmcdx,
-      combine_mcmcdx(mcmcdx_gammaregleftcens,
+      combine_mcmcdx(mcmcdx_gammaregnocens,
+                     mcmcdx_gammaregleftcens,
                      mcmcdx_gammaregknowncvmexleftcens,
                      mcmcdx_gammaregunknowncvmexleftcens)
     )
