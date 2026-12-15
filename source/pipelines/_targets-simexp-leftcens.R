@@ -39,6 +39,28 @@ tar_option_set(
   error = "continue"
 )
 
+# content-adressable storage CAS for heavy intermediate targets
+gdrive_cas <- tar_repository_cas(
+  upload = function(key, path) {
+    mycas <- paste0("G:/Mijn Drive/data/SoilHarmony/simexp_tf/source/",
+                    "pipelines/store-simexp-leftcens")
+    dest <- file.path(mycas, key)
+    dir.create(dirname(dest), recursive = TRUE, showWarnings = FALSE)
+    file.copy(path, dest, overwrite = TRUE)
+  },
+  download = function(key, path) {
+    mycas <- paste0("G:/Mijn Drive/data/SoilHarmony/simexp_tf/source/",
+                    "pipelines/store-simexp-leftcens")
+    src <- file.path(mycas, key)
+    file.copy(src, path, overwrite = TRUE)
+  },
+  exists = function(key) {
+    mycas <- paste0("G:/Mijn Drive/data/SoilHarmony/simexp_tf/source/",
+                    "pipelines/store-simexp-leftcens")
+    file.exists(file.path(mycas, key))
+  }
+)
+
 tar_source(
   files = c(
     here("source/R/design-simexp-leftcens.R"),
@@ -96,7 +118,8 @@ list(
       reps          = 2,
       deployment    = "worker",
       stdout = R.utils::nullfile(),
-      stderr = R.utils::nullfile()
+      stderr = R.utils::nullfile(),
+      repository = gdrive_cas
     ),
     
     # get prediction summaries per model
@@ -104,25 +127,29 @@ list(
       preds_gammaregnocens,
       summarise_predictions(mcmc_gammareg_nocens, mcmc_data),
       pattern = map(mcmc_gammareg_nocens, mcmc_data),
-      deployment = "worker"
+      deployment = "worker",
+      repository = gdrive_cas
     ),
     tar_target(
       preds_gammaregleftcens,
       summarise_predictions(mcmc_gammareg_leftcens, mcmc_data),
       pattern = map(mcmc_gammareg_leftcens, mcmc_data),
-      deployment = "worker"
+      deployment = "worker",
+      repository = gdrive_cas
     ),
     tar_target(
       preds_gammaregknowncvmexleftcens,
       summarise_predictions(mcmc_gammareg_knowncvmex_leftcens, mcmc_data),
       pattern = map(mcmc_gammareg_knowncvmex_leftcens, mcmc_data),
-      deployment = "worker"
+      deployment = "worker",
+      repository = gdrive_cas
     ),
     tar_target(
       preds_gammaregunknowncvmexleftcens,
       summarise_predictions(mcmc_gammareg_unknowncvmex_leftcens, mcmc_data),
       pattern = map(mcmc_gammareg_unknowncvmex_leftcens, mcmc_data),
-      deployment = "worker"
+      deployment = "worker",
+      repository = gdrive_cas
     ),
     
     # evaluate predictions
@@ -132,7 +159,8 @@ list(
                           preds_gammaregleftcens,
                           preds_gammaregknowncvmexleftcens,
                           preds_gammaregunknowncvmexleftcens),
-      deployment = "worker"
+      deployment = "worker",
+      repository = gdrive_cas
     ),
     
     # paired CRPS model comparison
@@ -142,28 +170,39 @@ list(
                      preds_gammaregleftcens,
                      preds_gammaregknowncvmexleftcens,
                      preds_gammaregunknowncvmexleftcens),
-      deployment = "worker"
+      deployment = "worker",
+      repository = gdrive_cas
     ),
     
     # MCMC-diagnostics
     tar_target(mcmcdx_gammaregnocens,
                mcmc_dx(mcmc_gammareg_nocens),
-               pattern = map(mcmc_gammareg_nocens)),
+               pattern = map(mcmc_gammareg_nocens),
+               deployment = "worker",
+               repository = gdrive_cas),
     tar_target(mcmcdx_gammaregleftcens,
                mcmc_dx(mcmc_gammareg_leftcens),
-               pattern = map(mcmc_gammareg_leftcens)),
+               pattern = map(mcmc_gammareg_leftcens),
+               deployment = "worker",
+               repository = gdrive_cas),
     tar_target(mcmcdx_gammaregknowncvmexleftcens,
                mcmc_dx(mcmc_gammareg_knowncvmex_leftcens),
-               pattern = map(mcmc_gammareg_knowncvmex_leftcens)),
+               pattern = map(mcmc_gammareg_knowncvmex_leftcens),
+               deployment = "worker",
+               repository = gdrive_cas),
     tar_target(mcmcdx_gammaregunknowncvmexleftcens,
                mcmc_dx(mcmc_gammareg_unknowncvmex_leftcens),
-               pattern = map(mcmc_gammareg_unknowncvmex_leftcens)),
+               pattern = map(mcmc_gammareg_unknowncvmex_leftcens),
+               deployment = "worker",
+               repository = gdrive_cas),
     tar_target(
       mcmcdx,
       combine_mcmcdx(mcmcdx_gammaregnocens,
                      mcmcdx_gammaregleftcens,
                      mcmcdx_gammaregknowncvmexleftcens,
-                     mcmcdx_gammaregunknowncvmexleftcens)
+                     mcmcdx_gammaregunknowncvmexleftcens),
+      deployment = "worker",
+      repository = gdrive_cas
     )
   ),
   
