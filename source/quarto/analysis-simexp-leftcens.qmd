@@ -217,9 +217,10 @@ The posterior predictive mean is used as point estimate for a prediction ($\hat{
 
 Prediction metrics for left-censored data are more difficult to interpret.
 The mean prediction error (MPE) is biased negatively because the expected value of $\hat{y}_i$ for censored observations is by definition lower than the observed value which is at the LoD.
-Tobit-style clamping of predictions is performed by censoring the posterior predictive draws for censored observations before summarizing them.
-We use the usual metrics below (MPE, MAE, RMSE, $R^2$, SDPE, PICP, CRPS) but note their limitations, even after Tobit-style clamping. 
-The metric which generalized most consistently towards left-censored data is the ELPD which we define below for left-censored data.
+Tobit-style clamping of predictions is performed by censoring the posterior predictive draws for censored observations before summarizing them: this means that instead of using the posterior draws directly, we use them only if they lie above the LoD and censor them at the LoD otherwise.
+That way they are on par with the observed data with which they are to be compared.
+This clamping is applied on all metrics that make use of the posterior predictive draws (MPE, MAE, RMSE, $R^2$, SDPE, PICP, CRPS) but note their limitations, even after Tobit-style clamping. 
+The metric which generalized most consistently towards left-censored data is the ELPD which we define below (it does not make use of the posterior predictive draws so no Tobit-style clamping is necessary).
 
 $$
 \begin{aligned}
