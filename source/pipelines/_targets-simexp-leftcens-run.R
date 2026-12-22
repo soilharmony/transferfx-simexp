@@ -26,7 +26,7 @@ tar_manifest() %>% View()
 tar_prune_list()
 tar_prune()
 
-#!! be carefull: tar_destroy()
+#!! be careful: tar_destroy()
 
 tar_objects()
 
@@ -40,4 +40,12 @@ move_targets_to_gdrive(
   tar_path_store(),
   obj2keep,
   "G:/Mijn Drive/data/SoilHarmony/simexp_tf"
+)
+
+# copy back to C-drive when you want to adapt something without running the 
+# whole pipeline again
+move_targets_to_cdrive(
+  tar_path_store(),
+  paste0("G:/Mijn Drive/data/SoilHarmony/simexp_tf/source/pipelines/",
+         "store-simexp-leftcens")
 )
