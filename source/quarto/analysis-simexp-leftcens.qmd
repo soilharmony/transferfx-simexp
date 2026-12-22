@@ -255,9 +255,12 @@ display_results <- function(paramname) {
       metric = factor(metric, c("MPE","MAE","RMSE","R2","SDPE","PICP"),
                       c("MPE","MAE","RMSE","R²","SDPE","PICP")),
       model = factor(model, c("gammaregleftcens",
+                              "gammaregnocens",
                               "gammaregknowncvmexleftcens",
                               "gammaregunknowncvmexleftcens"),
-                     c("Gamma GLM", "Gamma EIV\n(known CV)",
+                     c("Gamma GLM", 
+                       "Gamma GLM (LoD/2)",
+                       "Gamma EIV\n(known CV)",
                        "Gamma EIV\n(prior on CV)"))
     ) %>%
     ggplot(aes(factor(scenario_value), value, colour = model)) +
@@ -348,9 +351,12 @@ display_results("RatioLODxy") +
 predeval_summary %>%
   mutate(
     model = factor(model, c("gammaregleftcens",
+                              "gammaregnocens",
                               "gammaregknowncvmexleftcens",
                               "gammaregunknowncvmexleftcens"),
-                     c("Gamma GLM", "Gamma EIV\n(known CV)",
+                     c("Gamma GLM", 
+                       "Gamma GLM (LoD/2)",
+                       "Gamma EIV\n(known CV)",
                        "Gamma EIV\n(prior on CV)"))
   ) %>%
   ggplot(aes(SDPE, MPE, color = model)) +
@@ -415,14 +421,20 @@ display_results3 <- function(paramname) {
     ) %>%
     mutate(
       model_a = factor(model_a, c("gammaregleftcens",
+                              "gammaregnocens",
                               "gammaregknowncvmexleftcens",
                               "gammaregunknowncvmexleftcens"),
-                     c("Gamma GLM", "Gamma EIV\n(known CV)",
+                     c("Gamma GLM", 
+                       "Gamma GLM (LoD/2)",
+                       "Gamma EIV\n(known CV)",
                        "Gamma EIV\n(prior on CV)")),
       model_b = factor(model_b, c("gammaregleftcens",
+                              "gammaregnocens",
                               "gammaregknowncvmexleftcens",
                               "gammaregunknowncvmexleftcens"),
-                     c("Gamma GLM", "Gamma EIV\n(known CV)",
+                     c("Gamma GLM", 
+                       "Gamma GLM (LoD/2)",
+                       "Gamma EIV\n(known CV)",
                        "Gamma EIV\n(prior on CV)")),
       winner = case_when(
         estimate > 0 ~ model_a,
@@ -542,10 +554,13 @@ mcmcdx_summary %>%
   filter(!is.na(Rhat)) %>%
   mutate(
     model = factor(model, c("gammaregleftcens",
-                            "gammaregknowncvmexleftcens",
-                            "gammaregunknowncvmexleftcens"),
-                   c("Gamma GLM", "Gamma EIV\n(known CV)",
-                     "Gamma EIV\n(prior on CV)")),
+                              "gammaregnocens",
+                              "gammaregknowncvmexleftcens",
+                              "gammaregunknowncvmexleftcens"),
+                     c("Gamma GLM", 
+                       "Gamma GLM (LoD/2)",
+                       "Gamma EIV\n(known CV)",
+                       "Gamma EIV\n(prior on CV)"))
   ) %>%
   ggplot(aes(Rhat, parameter)) +
   facet_wrap(~ model, scales = "free_x") +
