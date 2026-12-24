@@ -25,4 +25,13 @@ move_targets_to_gdrive <- function(store, obj2keep, gdrive_dir) {
 }
 
 
+#' move_targets_to_cdrive
+#' opposite from the above
+move_targets_to_cdrive <- function(store, gdrive_dir) {
+  objs2move <- fs::dir_ls(gdrive_dir)
+  fs::file_move(
+    objs2move,
+    here::here(store, "objects")
+  )
+}
 
